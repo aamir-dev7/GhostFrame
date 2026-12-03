@@ -105,12 +105,7 @@ int RunPreview(HINSTANCE instance, const std::wstring& directory) {
                 wizard.resultTitle = L"GhostFrame was updated";
                 wizard.resultColor = ui::kCaution;
                 AddResultLine(wizard, ui::kText, std::wstring(L"Version ") + kVersion + L" is installed in " + wizard.directory + L".");
-                AddResultLine(wizard, ui::kTextSecondary,
-                        L"Your config.ini was kept as it was. The defaults of this version are in config.ini.new in "
-                        L"the same folder, so you can compare them and copy new options over.");
-                AddResultLine(wizard, ui::kCaution,
-                        L"The PawnIO driver could not be installed (code 1). CPU temperature and power readings stay "
-                        L"unavailable until it is installed.");
+                AddResultLine(wizard, ui::kTextSecondary, L"Existing config.ini preserved (defaults saved to config.ini.new).");
                 SetChecked(wizard.launch, true);
             } else {
                 wizard.resultTitle = L"Setup did not finish";

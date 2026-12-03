@@ -35,7 +35,7 @@ enum Option : uint32_t {
 // driver are what make a resident capture tool useful out of the box; every one
 // of them can be unchecked on the options page.
 inline constexpr uint32_t kFreshDefaults =
-    kOptDesktopShortcut | kOptStartMenuShortcut | kOptService | kOptAutostart | kOptPawnIo | kOptLaunch;
+    kOptDesktopShortcut | kOptStartMenuShortcut | kOptService | kOptAutostart | kOptLaunch;
 
 struct ExistingState {
     bool installed = false;
@@ -52,7 +52,7 @@ struct ExistingState {
 // preference is carried over, and only unknown state falls back to the defaults.
 inline uint32_t DefaultOptions(const ExistingState& existing) {
     if (!existing.installed)
-        return kFreshDefaults & ~(existing.pawnIoInstalled ? static_cast<uint32_t>(kOptPawnIo) : 0u);
+        return kFreshDefaults;
     uint32_t options = kOptLaunch;
     if (existing.desktopShortcut)
         options |= kOptDesktopShortcut;
@@ -68,8 +68,6 @@ inline uint32_t DefaultOptions(const ExistingState& existing) {
     } else {
         options |= kOptService | kOptAutostart;
     }
-    if (!existing.pawnIoInstalled)
-        options |= kOptPawnIo;
     return options;
 }
 

@@ -162,6 +162,9 @@ void WebViewHost::Initialize(HWND hwnd, std::wstring initialHtmlUtf16, bool tran
                                         }
                                         if (onReady_)
                                             onReady_();
+                                        if (!IsWindowVisible(hwnd_)) {
+                                            SetVisible(false);
+                                        }
                                         return S_OK;
                                     })
                                     .Get(),
@@ -188,8 +191,23 @@ void WebViewHost::Resize(int width, int height) {
 }
 
 void WebViewHost::SetVisible(bool visible) {
-    if (controller_) {
-        controller_->put_IsVisible(visible ? TRUE : FALSE);
+    if (!controller_)
+        return;
+
+    ComPtr<ICoreWebView2_3> web3;
+    if (webview_)
+        (void)webview_.As(&web3);
+
+    if (visible) {
+        if (web3)
+            web3->Resume();
+        controller_->put_IsVisible(TRUE);
+    } else {
+        controller_->put_IsVisible(FALSE);
+        if (web3 && ready_) {
+            web3->TrySuspend(
+                Callback<ICoreWebView2TrySuspendCompletedHandler>([](HRESULT, BOOL) -> HRESULT { return S_OK; }).Get());
+        }
     }
 }
 

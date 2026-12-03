@@ -280,7 +280,7 @@ int FrontendMain(HINSTANCE hInstance) {
     std::string lastReadinessDetail;
     ULONGLONG lastVisibleSyncMs = 0;
     while (!runtimeEnded) {
-        DWORD uiRefreshMs = 2000;
+        DWORD uiRefreshMs = 15000;
         const auto st = runtime.status();
         const bool isLive = st.result && st.value.recording_state == CE_RECORDING_LIVE;
         ce_readiness_info_t readiness{};

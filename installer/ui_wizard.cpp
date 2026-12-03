@@ -26,14 +26,9 @@ struct OptionRow {
 const OptionRow kOptionRows[] = {
     {kIdOptDesktop, kOptDesktopShortcut, &Wizard::optDesktop, L"Create a desktop shortcut"},
     {kIdOptStartMenu, kOptStartMenuShortcut, &Wizard::optStartMenu, L"Create a Start menu shortcut"},
-    {kIdOptAutostart, kOptAutostart, &Wizard::optAutostart,
-     L"Start GhostFrame when I sign in\nKeeps hotkeys and the overlay ready before a game starts."},
-    {kIdOptService, kOptService, &Wizard::optService,
-     L"Install the elevation service\nReads CPU sensors and display timing without running as administrator."},
-    {kIdOptAdmin, kOptElevated, &Wizard::optAdmin,
-     L"Always run GhostFrame as administrator\nAsks for permission at every launch. Only some games and tools need it."},
-    {kIdOptPawnIo, kOptPawnIo, &Wizard::optPawnIo,
-     L"Install the PawnIO driver\nSigned driver for CPU temperature and power readings (optional)."},
+    {kIdOptAutostart, kOptAutostart, &Wizard::optAutostart, L"Start GhostFrame with Windows (Alt+Z ready)"},
+    {kIdOptService, kOptService, &Wizard::optService, L"Install background service (no UAC prompt)"},
+    {kIdOptAdmin, kOptElevated, &Wizard::optAdmin, L"Always run GhostFrame as administrator"},
 };
 
 // ---------------------------------------------------------------------------
@@ -518,13 +513,6 @@ void CreateSetupControls(Wizard& wizard, const std::wstring& licenseText) {
         HWND control = CreateButton(wizard, row.text, row.id, BS_AUTOCHECKBOX);
         wizard.*row.control = control;
         SetChecked(control, (wizard.options & row.bit) != 0);
-    }
-    if (wizard.pawnIoPresent) {
-        // Already installed: shown ticked and locked rather than hidden.
-        SetWindowTextW(wizard.optPawnIo,
-                       L"The PawnIO driver is already installed\nCPU temperature and power readings are available.");
-        SetChecked(wizard.optPawnIo, true);
-        EnableWindow(wizard.optPawnIo, FALSE);
     }
     wizard.launch = CreateButton(wizard, L"Start GhostFrame now", kIdLaunch, BS_AUTOCHECKBOX);
     SetChecked(wizard.launch, (wizard.options & kOptLaunch) != 0);

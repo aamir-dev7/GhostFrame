@@ -146,17 +146,6 @@ void RegisterInstallation(const InstallRequest& request, const std::wstring& dir
         }
     }
 
-    if ((request.options & kOptPawnIo) && !IsPawnIoInstalled()) {
-        if (progress)
-            progress(95, L"Installing the PawnIO driver...");
-        const DWORD driver = RunPawnIoRole(directory);
-        if (driver == ERROR_SUCCESS)
-            result.pawnIoInstalled = true;
-        else
-            warn(L"The PawnIO driver could not be installed (code " + std::to_wstring(driver) +
-                 L"). CPU temperature and power readings stay unavailable until it is installed.");
-    }
-
     // Preflight runtime dependencies for clean cross-PC plug-and-play feedback.
     if (HMODULE vc = LoadLibraryExW(L"vcruntime140_1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
         FreeLibrary(vc);

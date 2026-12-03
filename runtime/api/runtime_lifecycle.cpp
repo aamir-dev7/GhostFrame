@@ -45,7 +45,7 @@ ce_status_t BuildOptions(const RuntimeDescCopy& copy, ce::engine::RuntimeOptions
     options.packageDir = package.packageDir;
     options.windowModule = package.windowModule;
     options.logsRoot = package.logsRoot;
-    options.startMediaWithRuntime = true;
+    options.startMediaWithRuntime = false;
     return CE_OK;
 }
 

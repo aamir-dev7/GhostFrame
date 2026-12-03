@@ -25,8 +25,10 @@ constexpr wchar_t kOverlayClass[] = L"GhostFrameSideOverlayClass";
 constexpr wchar_t kSnipClass[] = L"GhostFrameRegionSnipClass";
 constexpr UINT_PTR kHideAnimTimerId = 1;
 constexpr UINT_PTR kStateRefreshTimerId = 2;
+constexpr UINT_PTR kOutsideClickTimerId = 3;
 constexpr UINT kHideAnimTimeoutMs = 240;
 constexpr UINT kStateRefreshMs = 1000;
+constexpr UINT kOutsideClickPollMs = 45;
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
@@ -442,11 +444,13 @@ bool GhostFrameUi::CreateSideOverlayWindow() {
 
 bool GhostFrameUi::Initialize(bool showOverlayInitially) {
     RegisterWindowClasses();
-    CreateSideOverlayWindow();
-    if (showOverlayInitially && overlayHwnd_) {
-        ShowSideOverlay();
+    if (showOverlayInitially) {
+        CreateSideOverlayWindow();
+        if (overlayHwnd_)
+            ShowSideOverlay();
+        return overlayHwnd_ != nullptr;
     }
-    return overlayHwnd_ != nullptr;
+    return true;
 }
 
 void GhostFrameUi::Shutdown() {
@@ -456,6 +460,7 @@ void GhostFrameUi::Shutdown() {
     if (overlayHwnd_) {
         KillTimer(overlayHwnd_, kHideAnimTimerId);
         KillTimer(overlayHwnd_, kStateRefreshTimerId);
+        KillTimer(overlayHwnd_, kOutsideClickTimerId);
     }
     overlayWebView_.reset();
     if (overlayHwnd_) {
@@ -465,11 +470,14 @@ void GhostFrameUi::Shutdown() {
 }
 
 void GhostFrameUi::ShowSideOverlay() {
-    if (!overlayHwnd_)
+    if (!overlayHwnd_ && !CreateSideOverlayWindow())
         return;
     KillTimer(overlayHwnd_, kHideAnimTimerId);
     const bool wasClosing = animClosing_;
     animClosing_ = false;
+    overlayShownAtMs_ = GetTickCount64();
+    outsideMouseWasDown_ =
+        ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) | GetAsyncKeyState(VK_MBUTTON)) & 0x8000) != 0;
     HWND fg = GetForegroundWindow();
     if (fg && fg != overlayHwnd_)
         previousForeground_ = fg;
@@ -491,6 +499,7 @@ void GhostFrameUi::ShowSideOverlay() {
     }
     SetForegroundWindow(overlayHwnd_);
     SetTimer(overlayHwnd_, kStateRefreshTimerId, kStateRefreshMs, nullptr);
+    SetTimer(overlayHwnd_, kOutsideClickTimerId, kOutsideClickPollMs, nullptr);
     if (wasClosing && overlayWebView_)
         overlayWebView_->ExecuteScript(L"window.__gfSetOpen && window.__gfSetOpen(true);");
     RefreshRecentRecordings();
@@ -502,6 +511,7 @@ void GhostFrameUi::FinishHideSideOverlay() {
         return;
     KillTimer(overlayHwnd_, kHideAnimTimerId);
     KillTimer(overlayHwnd_, kStateRefreshTimerId);
+    KillTimer(overlayHwnd_, kOutsideClickTimerId);
     (void)runtime_.setHotkeyCaptureActive(false);
     animClosing_ = false;
     if (overlayWebView_)
@@ -511,6 +521,7 @@ void GhostFrameUi::FinishHideSideOverlay() {
         SetForegroundWindow(previousForeground_);
     }
     previousForeground_ = nullptr;
+    SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
 }
 
 void GhostFrameUi::HideSideOverlay() {
@@ -1364,10 +1375,35 @@ LRESULT CALLBACK GhostFrameUi::OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam
                         self->SyncFromRuntime();
                     return 0;
                 }
+                if (wParam == kOutsideClickTimerId) {
+                    if (self->IsOverlayVisible() && !self->animClosing_) {
+                        const SHORT btns =
+                            GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) | GetAsyncKeyState(VK_MBUTTON);
+                        const bool down = (btns & 0x8000) != 0;
+                        if (down && !self->outsideMouseWasDown_ &&
+                            (GetTickCount64() - self->overlayShownAtMs_) >= 160) {
+                            POINT pt{};
+                            RECT rc{};
+                            if (GetCursorPos(&pt) && GetWindowRect(hwnd, &rc) && !PtInRect(&rc, pt)) {
+                                self->HideSideOverlay();
+                            }
+                        }
+                        self->outsideMouseWasDown_ = down;
+                    }
+                    return 0;
+                }
                 break;
             case WM_ACTIVATE:
                 if (LOWORD(wParam) == WA_INACTIVE) {
                     (void)self->runtime_.setHotkeyCaptureActive(false);
+                    if (self->IsOverlayVisible() && !self->animClosing_ && !self->shuttingDown_ &&
+                        (GetTickCount64() - self->overlayShownAtMs_) >= 120) {
+                        POINT pt{};
+                        RECT rc{};
+                        if (!GetCursorPos(&pt) || !GetWindowRect(hwnd, &rc) || !PtInRect(&rc, pt)) {
+                            self->HideSideOverlay();
+                        }
+                    }
                 }
                 break;
             case WM_KEYDOWN:

@@ -41,17 +41,17 @@ std::wstring PageTitle(const Wizard& wizard) {
 std::wstring PageSubtitle(const Wizard& wizard) {
     switch (wizard.page) {
     case Page::License:
-        return std::wstring(L"Step 1 of 3  \x00B7  Version ") + kVersion + L"  \x00B7  Open-Source (GPL-3.0)";
+        return std::wstring(L"Step 1 of 3  \x00B7  Version ") + kVersion + L"  \x00B7  GPL-3.0";
     case Page::Location:
-        return L"Step 2 of 3  \x00B7  Choose install location (Program Files enables locked hook ACLs)";
+        return L"Step 2 of 3  \x00B7  Install folder";
     case Page::Options:
-        return L"Step 3 of 3  \x00B7  Plug-and-Play system integration & autostart (Alt+Z ready)";
+        return L"Step 3 of 3  \x00B7  Shortcuts & startup";
     case Page::ConfirmRemove:
         return std::wstring(L"Version ") + kVersion;
     case Page::Progress:
-        return L"Installing files and configuring Windows integration...";
+        return L"Copying files and finishing setup...";
     case Page::Finish:
-        return wizard.workSucceeded ? L"Press Alt+Z anytime on desktop or in-game to open GhostFrame" : L"Setup ended";
+        return wizard.workSucceeded ? L"Ready — press Alt+Z anytime" : L"Setup ended";
     }
     return {};
 }
@@ -134,13 +134,12 @@ void LayoutControls(Wizard& wizard) {
         MoveWindow(wizard.browse, content.right - browseWidth, fieldTop, browseWidth, fieldHeight, TRUE);
     }
 
-    HWND options[] = {wizard.optDesktop, wizard.optStartMenu, wizard.optAutostart,
-                      wizard.optService, wizard.optAdmin,     wizard.optPawnIo};
-    const int pitch = S(wizard, 49);
+    HWND options[] = {wizard.optDesktop, wizard.optStartMenu, wizard.optAutostart, wizard.optService, wizard.optAdmin};
+    const int pitch = S(wizard, 42);
     int row = 0;
     for (HWND option : options) {
         if (option)
-            MoveWindow(option, content.left, content.top + row * pitch, contentWidth, S(wizard, 46), TRUE);
+            MoveWindow(option, content.left, content.top + row * pitch, contentWidth, S(wizard, 34), TRUE);
         ++row;
     }
     if (wizard.removeData)
@@ -153,8 +152,7 @@ void UpdatePageControls(Wizard& wizard) {
     Show(wizard.accept, page == Page::License);
     Show(wizard.path, page == Page::Location);
     Show(wizard.browse, page == Page::Location);
-    for (HWND option : {wizard.optDesktop, wizard.optStartMenu, wizard.optAutostart, wizard.optService, wizard.optAdmin,
-                        wizard.optPawnIo})
+    for (HWND option : {wizard.optDesktop, wizard.optStartMenu, wizard.optAutostart, wizard.optService, wizard.optAdmin})
         Show(option, page == Page::Options);
     Show(wizard.removeData, page == Page::ConfirmRemove);
     Show(wizard.launch, page == Page::Finish && !wizard.uninstall && wizard.workSucceeded);

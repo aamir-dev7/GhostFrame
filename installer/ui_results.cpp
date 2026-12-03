@@ -24,10 +24,7 @@ void BuildInstallResult(Wizard& wizard) {
                     L"Your config.ini was kept as it was. The defaults of this version are in config.ini.new in "
                     L"the same folder, so you can compare them and copy new options over.");
         if (result.startupConfigured)
-            AddResultLine(wizard, ui::kTextSecondary,
-                    L"Startup and the elevation service are set as you chose; change them any time from the tray menu.");
-        if (result.pawnIoInstalled)
-            AddResultLine(wizard, ui::kTextSecondary, L"The PawnIO driver was installed.");
+            AddResultLine(wizard, ui::kTextSecondary, L"Startup and background service configured.");
         for (const std::wstring& warning : result.warnings)
             AddResultLine(wizard, ui::kCaution, warning);
     } else {

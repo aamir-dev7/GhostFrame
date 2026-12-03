@@ -74,6 +74,8 @@ private:
 
     bool shuttingDown_ = false;
     bool animClosing_ = false;
+    bool outsideMouseWasDown_ = false;
+    uint64_t overlayShownAtMs_ = 0;
     uint64_t liveSinceMs_ = 0;
     int32_t lastRecordingState_ = CE_RECORDING_IDLE;
     std::string gpuName_;
