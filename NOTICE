@@ -1,0 +1,36 @@
+GhostFrame — Zero-Overhead GPU Capture Engine for Windows
+Copyright (C) 2026 Aamir Khan (https://github.com/aamir-dev7/GhostFrame)
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+ADDITIONAL ATTRIBUTION & COPYLEFT NOTICE (GNU GPLv3 Section 7(b)):
+
+In accordance with Section 7(b) of the GNU General Public License Version 3,
+all distributions, forks, modifications, and derivative works based on
+GhostFrame MUST preserve the following reasonable legal and attribution
+notices in source code headers, documentation (including this NOTICE file),
+and user-facing installer / application credits:
+
+  1. Original Project: GhostFrame (https://github.com/aamir-dev7/GhostFrame)
+  2. Original Author:  Aamir Khan (@aamir-dev7)
+  3. Notice of Modification: Any modified version distributed to third parties
+     must carry prominent notices stating that the files were modified along
+     with the date and nature of the changes, and must remain licensed under
+     GNU GPL-3.0-or-later with full Corresponding Source made available.
+
+Removing or obscuring upstream copyright, author attribution, or this NOTICE
+file in redistributed or modified derivatives violates the Section 7(b) terms
+of this license.
+
+Third-Party Components:
+- FFmpeg libraries (libavformat, libavcodec, libswresample, libswscale,
+  libavutil) — LGPL-2.1-or-later
+- dav1d (AV1 decoder) — BSD-2-Clause
+- libvpx — BSD-3-Clause
+- nlohmann/json — MIT
+- Microsoft Edge WebView2 Loader SDK — Microsoft Software License / BSD
+- Vulkan Headers — Apache-2.0 / MIT
+- Windows Graphics Capture & DirectX SDK Interfaces — Microsoft MIT

@@ -1,0 +1,91 @@
+#pragma once
+#include <dxgi1_6.h>
+#include <pdh.h>
+#include <pdhmsg.h>
+#include <windows.h>
+#include <string>
+#include <vector>
+#include "common/ipc/shared_defs.h"
+#include "gpu_engine_breakdown.h"
+#include "gpu_load_policy.h"
+#include "gpu_load_sampler.h"
+#include "host_metrics_policy.h"
+
+namespace ce::hardware_sensors {
+struct HardwareSensorSnapshot;
+}
+
+#ifdef _MSC_VER
+#pragma comment(lib, "pdh.lib")
+#pragma comment(lib, "dxgi.lib")
+#endif
+
+namespace scan_host {
+
+struct HostMetricsState {
+    bool pdhInitialized = false;
+    PDH_HQUERY cpuQuery = nullptr;
+    PDH_HCOUNTER cpuCounter = nullptr;
+
+    bool gpuPdhInitialized = false;
+    PDH_HQUERY gpuQuery = nullptr;
+    PDH_HCOUNTER gpuCounter = nullptr;
+    void* pdhBuffer = nullptr;
+    DWORD pdhBufferSize = 0;
+
+    bool vramPdhInitialized = false;
+    uint64_t lastVramUsedBytes = 0;
+    uint32_t vramUsageMissingSamples = 0;
+    bool haveVramUsedBytes = false;
+    PDH_HQUERY vramQuery = nullptr;
+    PDH_HCOUNTER vramCounter = nullptr;
+
+    IDXGIFactory1* dxgiFactory = nullptr;
+    uint64_t cachedVRAMTotal = 0;
+    LUID cachedAdapterLuid = {0, 0};
+    int64_t lastLoggedMissingGpuLuid = 0;
+    int64_t lastLoggedMissingVramLuid = 0;
+    int64_t lastLoggedMissingDxgiLuid = 0;
+    int64_t lastLoggedVramTotalLuid = 0;
+    uint64_t lastLoggedVramTotal = 0;
+    uint32_t processResolvedPid = 0;
+    int64_t processResolvedLuid = 0;
+    uint32_t lastPublishedPid = 0;
+    int64_t lastPublishedLuid = 0;
+    uint32_t lastPublishedAdapterSource = 0;
+    metrics_policy::GpuEngineWindow engineWindow;
+    uint32_t engineWindowPid = 0;
+    int64_t engineWindowLuid = 0;
+
+    GpuLoadSampler gpuLoadSampler;
+    metrics_policy::GpuLoadStabilizer gpuLoadStabilizer;
+    uint32_t gpuLoadPid = 0;
+    int64_t gpuLoadLuid = 0;
+    metrics_policy::GpuLoadSource activeGpuLoadSource = metrics_policy::GpuLoadSource::Unavailable;
+    metrics_policy::GpuLoadSource lastLoggedGpuLoadSource = metrics_policy::GpuLoadSource::Unavailable;
+    uint32_t lastLoggedGpuLoadPid = 0;
+    int64_t lastLoggedGpuLoadLuid = 0;
+    uint32_t lastLoggedHeldCorrupt = 0;
+    uint32_t lastLoggedSuppressedDropouts = 0;
+
+    void Initialize(bool includeGpuMetrics);
+    void Cleanup();
+
+    uint64_t QueryVRAMTotalFromDXGI(int32_t luidLow, int32_t luidHigh);
+};
+
+struct GpuLoadDiagnosticsSnapshot {
+    metrics_policy::GpuLoadSource source = metrics_policy::GpuLoadSource::Unavailable;
+    uint32_t heldCorruptPolls = 0;
+    uint32_t suppressedDropouts = 0;
+    uint32_t confirmedDrops = 0;
+};
+
+GpuLoadDiagnosticsSnapshot GetLastGpuLoadDiagnostics();
+
+void UpdateSystemMetrics(
+    SharedMemoryLayout* shm, uint32_t targetPid, int64_t knownLuid,
+    metrics_policy::AdapterResolutionSource knownSource,
+    const ce::hardware_sensors::HardwareSensorSnapshot& hardwareSensors);
+
+}

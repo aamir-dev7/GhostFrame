@@ -1,0 +1,39 @@
+# Build artifacts & intermediate outputs
+build/
+out/
+dist/
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.res
+
+# Runtime logs, recordings & screenshots
+logs/
+captures/
+screenshots/
+bak/
+*.log
+*.dmp
+*.tmp
+config.ini
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# IDE & editor state
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+compile_commands.json
+.cache/
+
+# Installer temporary files
+*.cenew
+*.cebak

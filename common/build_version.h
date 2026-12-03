@@ -1,0 +1,6 @@
+#pragma once
+
+#define BUILD_NUMBER 2
+#define CAPTURE_VERSION "0.1.1"
+#define CAPTURE_VERSION_WIDE L"0.1.1"
+#define BUILD_TIMESTAMP "2026-11-30T20:54:20Z"

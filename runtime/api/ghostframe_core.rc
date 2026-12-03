@@ -1,0 +1,5 @@
+// ghostframe_core.dll resources: the authoritative first-run config, loaded by common/config/config.cpp from the package
+// binary (GhostFrame.exe embeds the same template).
+#include "../../common/config/config_resource.h"
+
+IDR_DEFAULT_CONFIG RCDATA "../../ghostframe/config.ini.template"

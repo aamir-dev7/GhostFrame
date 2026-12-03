@@ -1,0 +1,594 @@
+
+#include "dxgi_dup_capture.h"
+#include "common/platform/thread_label.h"
+
+#include <avrt.h>
+#include <algorithm>
+#include <chrono>
+#include <exception>
+#include <system_error>
+
+#include "common/capture/capture_pipeline_policy.h"
+#include "common/logging/logging.h"
+#include "common/platform/thread_power_throttling_compat.h"
+
+namespace {
+
+constexpr UINT kAcquireTimeoutMs = 50;
+constexpr uint32_t kFirstFrameProofTimeoutMs = 2000;
+
+constexpr uint32_t kMaxConsecutiveAcquireFailures = 10;
+
+const char* DupFormatName(DXGI_FORMAT format) {
+    switch (format) {
+        case DXGI_FORMAT_B8G8R8A8_UNORM:
+            return "B8G8R8A8_UNORM";
+        case DXGI_FORMAT_R10G10B10A2_UNORM:
+            return "R10G10B10A2_UNORM";
+        case DXGI_FORMAT_R16G16B16A16_FLOAT:
+            return "R16G16B16A16_FLOAT";
+        case DXGI_FORMAT_R8G8B8A8_UNORM:
+            return "R8G8B8A8_UNORM";
+        default:
+            return "OTHER";
+    }
+}
+
+const char* DupRotationName(DXGI_MODE_ROTATION rotation) {
+    switch (rotation) {
+        case DXGI_MODE_ROTATION_IDENTITY:
+            return "identity";
+        case DXGI_MODE_ROTATION_ROTATE90:
+            return "rotate90";
+        case DXGI_MODE_ROTATION_ROTATE180:
+            return "rotate180";
+        case DXGI_MODE_ROTATION_ROTATE270:
+            return "rotate270";
+        default:
+            return "unspecified";
+    }
+}
+
+class DuplicationThreadQoS final {
+public:
+    DuplicationThreadQoS() {
+        THREAD_POWER_THROTTLING_STATE throttlingState = {};
+        throttlingState.Version = THREAD_POWER_THROTTLING_CURRENT_VERSION;
+        throttlingState.ControlMask = THREAD_POWER_THROTTLING_EXECUTION_SPEED;
+        throttlingState.StateMask = 0;
+        if (!SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &throttlingState,
+                                  sizeof(throttlingState))) {
+            LogWarn("[DXGIDup] Failed to disable execution-speed throttling (tid=%lu, err=%lu)", GetCurrentThreadId(),
+                    GetLastError());
+        }
+
+        DWORD taskIndex = 0;
+        mmcssHandle_ = AvSetMmThreadCharacteristicsW(L"Capture", &taskIndex);
+        if (mmcssHandle_) {
+            if (AvSetMmThreadPriority(mmcssHandle_, AVRT_PRIORITY_HIGH)) {
+                LogInfo("[DXGIDup] Capture thread QoS enabled (tid=%lu, task=Capture)", GetCurrentThreadId());
+            } else {
+                LogWarn("[DXGIDup] MMCSS priority elevation failed (tid=%lu, err=%lu)", GetCurrentThreadId(),
+                        GetLastError());
+            }
+        } else {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+            LogWarn("[DXGIDup] MMCSS unavailable, using THREAD_PRIORITY_HIGHEST (tid=%lu, err=%lu)",
+                    GetCurrentThreadId(), GetLastError());
+        }
+    }
+
+    ~DuplicationThreadQoS() {
+        if (mmcssHandle_ && !AvRevertMmThreadCharacteristics(mmcssHandle_)) {
+            LogWarn("[DXGIDup] Failed to revert capture-thread MMCSS registration (tid=%lu, err=%lu)",
+                    GetCurrentThreadId(), GetLastError());
+        }
+    }
+
+private:
+    HANDLE mmcssHandle_ = nullptr;
+};
+
+template <typename T>
+void DupSafeRelease(T*& ptr) {
+    if (ptr) {
+        ptr->Release();
+        ptr = nullptr;
+    }
+}
+
+}
+
+DxgiDuplicationSource::~DxgiDuplicationSource() {
+    Stop();
+}
+
+bool DxgiDuplicationSource::Init(ID3D11Device* device, HMONITOR monitor, bool requireHighPrecision, bool outputIsHdr,
+                                 std::string* failureReason) {
+    auto fail = [&](const std::string& reason) {
+        if (failureReason) {
+            *failureReason = reason;
+        }
+        LogWarn("[DXGIDup] Init failed: %s", reason.c_str());
+        return false;
+    };
+
+    if (!device) {
+        return fail("no D3D11 device");
+    }
+    Stop();
+    ReleaseDuplication();
+
+    if (!monitor) {
+        const POINT origin = {0, 0};
+        monitor = MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
+        if (!monitor) {
+            return fail("no primary monitor");
+        }
+    }
+
+    IDXGIDevice* dxgiDevice = nullptr;
+    HRESULT hr = device->QueryInterface(IID_PPV_ARGS(&dxgiDevice));
+    if (FAILED(hr) || !dxgiDevice) {
+        return fail("QueryInterface(IDXGIDevice) failed: 0x" + std::to_string(static_cast<unsigned long>(hr)));
+    }
+    IDXGIAdapter* adapter = nullptr;
+    hr = dxgiDevice->GetAdapter(&adapter);
+    DupSafeRelease(dxgiDevice);
+    if (FAILED(hr) || !adapter) {
+        return fail("IDXGIDevice::GetAdapter failed");
+    }
+
+    IDXGIOutput* matchedOutput = nullptr;
+    for (UINT i = 0;; ++i) {
+        IDXGIOutput* output = nullptr;
+        if (adapter->EnumOutputs(i, &output) == DXGI_ERROR_NOT_FOUND) {
+            break;
+        }
+        if (!output) {
+            continue;
+        }
+        DXGI_OUTPUT_DESC desc = {};
+        if (SUCCEEDED(output->GetDesc(&desc)) && desc.Monitor == monitor) {
+            matchedOutput = output;
+            break;
+        }
+        DupSafeRelease(output);
+    }
+    DupSafeRelease(adapter);
+    if (!matchedOutput) {
+        return fail("target monitor is not on the capture device's adapter (cross-adapter output)");
+    }
+
+    DXGI_OUTPUT_DESC outputDesc = {};
+    matchedOutput->GetDesc(&outputDesc);
+
+    HRESULT duplicateHr = E_NOINTERFACE;
+    if (requireHighPrecision || outputIsHdr) {
+        IDXGIOutput5* output5 = nullptr;
+        if (SUCCEEDED(matchedOutput->QueryInterface(IID_PPV_ARGS(&output5))) && output5) {
+            DXGI_FORMAT supportedFormats[3] = {};
+            UINT formatCount = 0;
+            if (outputIsHdr) {
+                supportedFormats[formatCount++] = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            } else {
+                supportedFormats[formatCount++] = DXGI_FORMAT_R10G10B10A2_UNORM;
+                supportedFormats[formatCount++] = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            }
+            duplicateHr = output5->DuplicateOutput1(device, 0, formatCount, supportedFormats, &duplication_);
+            DupSafeRelease(output5);
+            if (FAILED(duplicateHr)) {
+                LogWarn("[DXGIDup] DuplicateOutput1 failed: 0x%08lX (formats=%u requireHighPrecision=%d hdr=%d)",
+                        static_cast<unsigned long>(duplicateHr), formatCount, requireHighPrecision ? 1 : 0,
+                        outputIsHdr ? 1 : 0);
+            }
+        }
+    }
+
+    if (!duplication_ && !requireHighPrecision && !outputIsHdr) {
+        IDXGIOutput1* output1 = nullptr;
+        if (SUCCEEDED(matchedOutput->QueryInterface(IID_PPV_ARGS(&output1))) && output1) {
+            duplicateHr = output1->DuplicateOutput(device, &duplication_);
+            DupSafeRelease(output1);
+            if (FAILED(duplicateHr)) {
+                LogWarn("[DXGIDup] DuplicateOutput failed: 0x%08lX", static_cast<unsigned long>(duplicateHr));
+            }
+        }
+    }
+    DupSafeRelease(matchedOutput);
+
+    if (!duplication_) {
+        if (duplicateHr == DXGI_ERROR_NOT_CURRENTLY_AVAILABLE) {
+            return fail("duplication not currently available (too many active duplications)");
+        }
+        if (duplicateHr == E_ACCESSDENIED) {
+            return fail("duplication access denied (secure desktop / session state)");
+        }
+        if (duplicateHr == DXGI_ERROR_UNSUPPORTED) {
+            return fail("duplication unsupported on this output/driver or desktop format excluded by bit-depth policy");
+        }
+        char reason[96];
+        snprintf(reason, sizeof(reason), "duplication creation failed: 0x%08lX",
+                 static_cast<unsigned long>(duplicateHr));
+        return fail(reason);
+    }
+
+    DXGI_OUTDUPL_DESC duplDesc = {};
+    duplication_->GetDesc(&duplDesc);
+
+    if (duplDesc.Rotation != DXGI_MODE_ROTATION_IDENTITY && duplDesc.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED) {
+        char reason[96];
+        snprintf(reason, sizeof(reason), "rotated output (%s) not supported by duplication backend",
+                 DupRotationName(duplDesc.Rotation));
+        ReleaseDuplication();
+        return fail(reason);
+    }
+
+    device_ = device;
+    monitor_ = monitor;
+    monitorRect_ = outputDesc.DesktopCoordinates;
+    requireHighPrecision_ = requireHighPrecision;
+    outputIsHdr_ = outputIsHdr;
+    deliveredFormatLogged_ = false;
+    width_ = duplDesc.ModeDesc.Width;
+    height_ = duplDesc.ModeDesc.Height;
+    format_.store(static_cast<uint32_t>(duplDesc.ModeDesc.Format), std::memory_order_release);
+    desktopImageInSystemMemory_ = duplDesc.DesktopImageInSystemMemory != FALSE;
+
+    LogInfo(
+        "[DXGIDup] Duplication created: output=%ls monitor=0x%p size=%ux%u modeDescFormat=%s rotation=%s "
+        "refresh=%u/%u systemMemory=%d requireHighPrecision=%d hdr=%d "
+        "(delivered frame format is ground truth, logged at first frame)",
+        outputDesc.DeviceName, monitor, width_, height_, DupFormatName(GetFormat()), DupRotationName(duplDesc.Rotation),
+        duplDesc.ModeDesc.RefreshRate.Numerator, duplDesc.ModeDesc.RefreshRate.Denominator,
+        desktopImageInSystemMemory_ ? 1 : 0, requireHighPrecision ? 1 : 0, outputIsHdr ? 1 : 0);
+    return true;
+}
+
+bool DxgiDuplicationSource::Start(DxgiDuplicationFrameSink sink) {
+    if (!duplication_ || !sink.onFrame) {
+        return false;
+    }
+    if (running_.load(std::memory_order_acquire)) {
+        return true;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(pointerStateMutex_);
+        pointerState_ = {};
+    }
+    separatePointerVisible_.store(true, std::memory_order_relaxed);
+    cursorEmbeddedInFrames_.store(false, std::memory_order_relaxed);
+    pointerStateTransitions_.store(0, std::memory_order_relaxed);
+    sink_ = std::move(sink);
+    shutdown_.store(false, std::memory_order_release);
+    acquireTimeoutCount_.store(0, std::memory_order_relaxed);
+    cursorOnlyUpdateCount_.store(0, std::memory_order_relaxed);
+    pointerUpdateCount_.store(0, std::memory_order_relaxed);
+    forwardedPointerUpdateCount_.store(0, std::memory_order_relaxed);
+    accumulatedMissedFrameCount_.store(0, std::memory_order_relaxed);
+    protectedContentMaskedFrameCount_.store(0, std::memory_order_relaxed);
+    consecutiveAcquireFailures_.store(0, std::memory_order_relaxed);
+    deliveredFrameCount_.store(0, std::memory_order_relaxed);
+    deliveryOpenQpc_.store(0, std::memory_order_release);
+    firstFrameGate_.Reset();
+    running_.store(true, std::memory_order_release);
+    try {
+        captureThread_ = std::thread([this, scope = sink_.threadScope] { scope.Run([this] { CaptureThreadFunc(); }); });
+    } catch (const std::system_error& e) {
+        running_.store(false, std::memory_order_release);
+        shutdown_.store(true, std::memory_order_release);
+        sink_ = {};
+        firstFrameGate_.Fail("failed to create duplication capture thread");
+        LogError("[DXGIDup] Failed to create capture thread: %s (code=%d)", e.what(), e.code().value());
+        return false;
+    } catch (...) {
+        running_.store(false, std::memory_order_release);
+        shutdown_.store(true, std::memory_order_release);
+        sink_ = {};
+        firstFrameGate_.Fail("failed to create duplication capture thread");
+        LogError("[DXGIDup] Failed to create capture thread: unknown exception");
+        return false;
+    }
+    if (!firstFrameGate_.WaitForProof(std::chrono::milliseconds(kFirstFrameProofTimeoutMs))) {
+        LogError("[DXGIDup] Capture start rejected: %s", firstFrameGate_.FailureReason().c_str());
+        Stop();
+        return false;
+    }
+    LogInfo("[DXGIDup] Capture thread started with validated first frame (%ux%u %s); holding it for the owner",
+            width_, height_, DupFormatName(GetFormat()));
+    return true;
+}
+
+void DxgiDuplicationSource::OpenDelivery() {
+    LARGE_INTEGER now = {};
+    QueryPerformanceCounter(&now);
+    deliveryOpenQpc_.store(now.QuadPart, std::memory_order_release);
+    firstFrameGate_.OpenDelivery();
+}
+
+std::string DxgiDuplicationSource::GetStartFailureReason() const {
+    return firstFrameGate_.FailureReason();
+}
+
+void DxgiDuplicationSource::Stop() {
+    {
+        std::lock_guard<std::mutex> lock(shutdownMutex_);
+        shutdown_.store(true, std::memory_order_release);
+    }
+    shutdownCv_.notify_all();
+    firstFrameGate_.Close();
+    if (captureThread_.joinable()) {
+        captureThread_.join();
+    }
+    running_.store(false, std::memory_order_release);
+    ReleaseDuplication();
+    sink_ = {};
+}
+
+void DxgiDuplicationSource::ReleaseDuplication() {
+    DupSafeRelease(duplication_);
+}
+
+void DxgiDuplicationSource::UpdatePointerState(const DXGI_OUTDUPL_FRAME_INFO& frameInfo) {
+    const bool separatePointerVisible = frameInfo.PointerPosition.Visible != FALSE;
+    bool cursorShowingInMonitor = false;
+    CURSORINFO ci = {};
+    ci.cbSize = sizeof(CURSORINFO);
+    if (GetCursorInfo(&ci)) {
+        cursorShowingInMonitor = (ci.flags & CURSOR_SHOWING) != 0 && PtInRect(&monitorRect_, ci.ptScreenPos) != FALSE;
+    }
+    const bool embedded = cursorShowingInMonitor && !separatePointerVisible;
+
+    ce::cursor::SourcePointerObservation nextState;
+    nextState.valid = true;
+    nextState.visible = separatePointerVisible;
+    nextState.embedded = embedded;
+    nextState.positionValid = separatePointerVisible;
+    nextState.positionIsShapeTopLeft = separatePointerVisible;
+    nextState.updateQpc = frameInfo.LastMouseUpdateTime.QuadPart;
+    if (separatePointerVisible) {
+        nextState.screenX = frameInfo.PointerPosition.Position.x + monitorRect_.left;
+        nextState.screenY = frameInfo.PointerPosition.Position.y + monitorRect_.top;
+    }
+    {
+        std::lock_guard<std::mutex> lock(pointerStateMutex_);
+        pointerState_ = nextState;
+    }
+
+    const bool prevSeparate = separatePointerVisible_.exchange(separatePointerVisible, std::memory_order_relaxed);
+    const bool prevEmbedded = cursorEmbeddedInFrames_.exchange(embedded, std::memory_order_relaxed);
+    if (prevSeparate != separatePointerVisible || prevEmbedded != embedded) {
+        const uint64_t transitions = pointerStateTransitions_.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (transitions <= 16 || (transitions % 100ull) == 0ull) {
+            LogInfo(
+                "[DXGIDup] Cursor plane state changed: separatePointer=%d embedded=%d cursorInMonitor=%d "
+                "positionValid=%d pos=(%d,%d) updateQpc=%lld (%s) transitions=%llu",
+                separatePointerVisible ? 1 : 0, embedded ? 1 : 0, cursorShowingInMonitor ? 1 : 0,
+                nextState.positionValid ? 1 : 0, nextState.screenX, nextState.screenY,
+                static_cast<long long>(nextState.updateQpc),
+                separatePointerVisible
+                    ? "hardware cursor plane active; encoder-side cursor composition draws the cursor"
+                    : (embedded ? "software/composed cursor embedded in frames; encoder-side composition suppressed"
+                                : "cursor hidden or on another monitor"),
+                static_cast<unsigned long long>(transitions));
+        }
+    }
+}
+
+void DxgiDuplicationSource::CaptureThreadFunc() {
+    ce::platform::NameCurrentThread("CE media dxgi dup");
+    DuplicationThreadQoS qos;
+
+    bool resetRequested = false;
+    auto requestReset = [&](const char* reason) {
+        if (!resetRequested) {
+            resetRequested = true;
+            firstFrameGate_.Fail(reason);
+            LogWarn("[DXGIDup] Requesting duplication reset: %s (delivered=%llu timeouts=%llu cursorOnly=%llu)", reason,
+                    static_cast<unsigned long long>(deliveredFrameCount_.load(std::memory_order_relaxed)),
+                    static_cast<unsigned long long>(acquireTimeoutCount_.load(std::memory_order_relaxed)),
+                    static_cast<unsigned long long>(cursorOnlyUpdateCount_.load(std::memory_order_relaxed)));
+            if (sink_.onResetNeeded) {
+                try {
+                    sink_.onResetNeeded(reason);
+                } catch (const std::exception& e) {
+                    LogError("[DXGIDup] Reset callback threw an exception: %s", e.what());
+                } catch (...) {
+                    LogError("[DXGIDup] Reset callback threw an unknown exception");
+                }
+            }
+        }
+    };
+
+    while (!shutdown_.load(std::memory_order_acquire)) {
+        if (resetRequested) {
+            std::unique_lock<std::mutex> lock(shutdownMutex_);
+            shutdownCv_.wait(lock, [this]() { return shutdown_.load(std::memory_order_acquire); });
+            break;
+        }
+
+        DXGI_OUTDUPL_FRAME_INFO frameInfo = {};
+        IDXGIResource* resource = nullptr;
+        const HRESULT hr = duplication_->AcquireNextFrame(kAcquireTimeoutMs, &frameInfo, &resource);
+        lastAcquireHr_.store(static_cast<int32_t>(hr), std::memory_order_relaxed);
+
+        if (hr == DXGI_ERROR_WAIT_TIMEOUT) {
+            acquireTimeoutCount_.fetch_add(1, std::memory_order_relaxed);
+            consecutiveAcquireFailures_.store(0, std::memory_order_relaxed);
+            continue;
+        }
+
+        if (hr == DXGI_ERROR_ACCESS_LOST) {
+            requestReset("access lost (mode change / HDR toggle / desktop switch)");
+            continue;
+        }
+
+        if (FAILED(hr)) {
+            DupSafeRelease(resource);
+            const uint32_t failures = consecutiveAcquireFailures_.fetch_add(1, std::memory_order_relaxed) + 1;
+            static std::atomic<uint32_t> failureLogCount{0};
+            if (failureLogCount.fetch_add(1, std::memory_order_relaxed) < 8) {
+                LogWarn("[DXGIDup] AcquireNextFrame failed: 0x%08lX (consecutive=%u)", static_cast<unsigned long>(hr),
+                        failures);
+            }
+            if (failures >= kMaxConsecutiveAcquireFailures) {
+                requestReset("persistent AcquireNextFrame failures");
+            }
+            continue;
+        }
+
+        consecutiveAcquireFailures_.store(0, std::memory_order_relaxed);
+
+        if (frameInfo.LastMouseUpdateTime.QuadPart != 0) {
+            UpdatePointerState(frameInfo);
+            pointerUpdateCount_.fetch_add(1, std::memory_order_relaxed);
+            if (sink_.onPointerUpdate) {
+                ce::cursor::SourcePointerObservation observation;
+                if (GetPointerState(&observation)) {
+                    try {
+                        sink_.onPointerUpdate(observation, frameInfo.LastPresentTime.QuadPart == 0);
+                        forwardedPointerUpdateCount_.fetch_add(1, std::memory_order_relaxed);
+                    } catch (const std::exception& e) {
+                        LogError("[DXGIDup] Pointer-update callback threw an exception: %s", e.what());
+                        requestReset("pointer-update sink callback failed");
+                    } catch (...) {
+                        LogError("[DXGIDup] Pointer-update callback threw an unknown exception");
+                        requestReset("pointer-update sink callback failed");
+                    }
+                }
+            }
+        }
+
+        if (frameInfo.ProtectedContentMaskedOut) {
+            const uint64_t maskedCount = protectedContentMaskedFrameCount_.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (maskedCount <= 3 || (maskedCount % 1000ull) == 0ull) {
+                LogWarn("[DXGIDup] Protected content masked out of duplicated frame (count=%llu)",
+                        static_cast<unsigned long long>(maskedCount));
+            }
+        }
+
+        if (frameInfo.LastPresentTime.QuadPart == 0) {
+            cursorOnlyUpdateCount_.fetch_add(1, std::memory_order_relaxed);
+            DupSafeRelease(resource);
+            duplication_->ReleaseFrame();
+            continue;
+        }
+
+        if (frameInfo.AccumulatedFrames > 1) {
+            accumulatedMissedFrameCount_.fetch_add(frameInfo.AccumulatedFrames - 1, std::memory_order_relaxed);
+        }
+
+        ID3D11Texture2D* texture = nullptr;
+        if (resource && SUCCEEDED(resource->QueryInterface(IID_PPV_ARGS(&texture))) && texture) {
+            D3D11_TEXTURE2D_DESC desc = {};
+            texture->GetDesc(&desc);
+            const bool firstDeliveredFrame = !deliveredFormatLogged_;
+            if (firstDeliveredFrame) {
+                deliveredFormatLogged_ = true;
+                const uint32_t contentBits =
+                    ce::capture_policy::GetDxgiDuplicationSourceContentBits(static_cast<uint32_t>(desc.Format));
+                const bool acceptable = ce::capture_policy::IsAcceptableDxgiDuplicationFrameFormat(
+                    static_cast<uint32_t>(desc.Format), requireHighPrecision_, outputIsHdr_);
+                LogInfo(
+                    "[DXGIDup] First frame delivered: format=%s modeDescFormat=%s sourceContentBits=%u "
+                    "requireHighPrecision=%d hdr=%d acceptable=%d",
+                    DupFormatName(desc.Format), DupFormatName(GetFormat()), contentBits, requireHighPrecision_ ? 1 : 0,
+                    outputIsHdr_ ? 1 : 0, acceptable ? 1 : 0);
+                format_.store(static_cast<uint32_t>(desc.Format), std::memory_order_release);
+                if (!acceptable) {
+                    char reason[192];
+                    snprintf(reason, sizeof(reason),
+                             "first duplication frame format %s violates the requested %s precision contract",
+                             DupFormatName(desc.Format), outputIsHdr_ ? "HDR FP16" : "10-bit SDR R10/FP16");
+                    firstFrameGate_.Fail(reason);
+                    texture->Release();
+                    DupSafeRelease(resource);
+                    duplication_->ReleaseFrame();
+                    requestReset(reason);
+                    continue;
+                }
+            }
+            if (desc.Width != width_ || desc.Height != height_) {
+                LogWarn("[DXGIDup] Desktop size changed from %ux%u to %ux%u", width_, height_, desc.Width, desc.Height);
+                texture->Release();
+                DupSafeRelease(resource);
+                duplication_->ReleaseFrame();
+                requestReset("desktop size changed");
+                continue;
+            }
+            int64_t sourceQpc = frameInfo.LastPresentTime.QuadPart;
+            if (firstDeliveredFrame) {
+                const auto holdStart = std::chrono::steady_clock::now();
+                firstFrameGate_.Prove();
+                if (!firstFrameGate_.WaitForDelivery()) {
+                    texture->Release();
+                    DupSafeRelease(resource);
+                    duplication_->ReleaseFrame();
+                    continue;
+                }
+                const int64_t deliveryOpenQpc = deliveryOpenQpc_.load(std::memory_order_acquire);
+                if (deliveryOpenQpc > 0 && sourceQpc < deliveryOpenQpc) {
+                    LARGE_INTEGER qpcFreq = {};
+                    QueryPerformanceFrequency(&qpcFreq);
+                    const int64_t staleMs = qpcFreq.QuadPart > 0
+                                                ? ((deliveryOpenQpc - sourceQpc) * 1000) / qpcFreq.QuadPart
+                                                : 0;
+                    if (staleMs > 20) {
+                        LogInfo("[DXGIDup] Clamped stale pre-delivery first-frame QPC by %lldms (%lld -> %lld)",
+                                static_cast<long long>(staleMs), static_cast<long long>(sourceQpc),
+                                static_cast<long long>(deliveryOpenQpc));
+                        sourceQpc = deliveryOpenQpc;
+                    }
+                }
+                LogInfo("[DXGIDup] First frame released to the sink after the owner adopted %s (held %.1f ms)",
+                        DupFormatName(desc.Format),
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - holdStart).count());
+            }
+            deliveredFrameCount_.fetch_add(1, std::memory_order_relaxed);
+            try {
+                sink_.onFrame(texture, desc, sourceQpc, frameInfo.AccumulatedFrames);
+            } catch (const std::exception& e) {
+                LogError("[DXGIDup] Frame sink callback threw an exception: %s", e.what());
+                requestReset("frame sink callback failed");
+            } catch (...) {
+                LogError("[DXGIDup] Frame sink callback threw an unknown exception");
+                requestReset("frame sink callback failed");
+            }
+            texture->Release();
+        } else {
+            static std::atomic<uint32_t> textureFailLogCount{0};
+            if (textureFailLogCount.fetch_add(1, std::memory_order_relaxed) < 4) {
+                LogWarn("[DXGIDup] Failed to obtain ID3D11Texture2D from duplicated resource");
+            }
+        }
+        DupSafeRelease(resource);
+
+        const HRESULT releaseHr = duplication_->ReleaseFrame();
+        if (releaseHr == DXGI_ERROR_ACCESS_LOST) {
+            requestReset("access lost at ReleaseFrame");
+        } else if (FAILED(releaseHr) && releaseHr != DXGI_ERROR_INVALID_CALL) {
+            static std::atomic<uint32_t> releaseFailLogCount{0};
+            if (releaseFailLogCount.fetch_add(1, std::memory_order_relaxed) < 4) {
+                LogWarn("[DXGIDup] ReleaseFrame failed: 0x%08lX", static_cast<unsigned long>(releaseHr));
+            }
+        }
+    }
+
+    LogInfo(
+        "[DXGIDup] Capture thread exiting (delivered=%llu timeouts=%llu cursorOnly=%llu pointerUpdates=%llu "
+        "pointerForwarded=%llu accumulatedMissed=%llu protectedMasked=%llu separatePointer=%d cursorEmbedded=%d "
+        "pointerStateTransitions=%llu)",
+        static_cast<unsigned long long>(deliveredFrameCount_.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(acquireTimeoutCount_.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(cursorOnlyUpdateCount_.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(pointerUpdateCount_.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(forwardedPointerUpdateCount_.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(accumulatedMissedFrameCount_.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(protectedContentMaskedFrameCount_.load(std::memory_order_relaxed)),
+        separatePointerVisible_.load(std::memory_order_relaxed) ? 1 : 0,
+        cursorEmbeddedInFrames_.load(std::memory_order_relaxed) ? 1 : 0,
+        static_cast<unsigned long long>(pointerStateTransitions_.load(std::memory_order_relaxed)));
+    running_.store(false, std::memory_order_release);
+    firstFrameGate_.Fail("capture thread stopped");
+}

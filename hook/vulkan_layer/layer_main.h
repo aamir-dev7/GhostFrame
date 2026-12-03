@@ -1,0 +1,105 @@
+/**
+ * VK_LAYER_GhostFrame_overlay - GhostFrame Vulkan Layer
+ *
+ * Main header for the layer.
+ * Delegates to VulkanLayerState for state management.
+ */
+
+#pragma once
+
+#ifndef VK_USE_PLATFORM_WIN32_KHR
+#define VK_USE_PLATFORM_WIN32_KHR
+#endif
+#include <vulkan/vk_layer.h>
+#include <vulkan/vulkan.h>
+#include <windows.h>
+#include <winver.h>
+#include <mutex>
+#include <string>
+
+#include "hook/runtime/dll_utils.h"
+#include "hook/runtime/ipc_client.h"
+#include "common/ipc/shared_defs.h"
+#include "vulkan_layer.h"
+
+// One-shot report that a GhostFrame discovery mapping was found but its
+// layout is incompatible with this resident layer image. Nothing else can report
+// this: every normal log path is gated on a *valid* discovery mapping, so an
+// incompatible layer would otherwise sit dormant and produce no output at all.
+void LayerReportIncompatibleDiscovery(const DiscoveryInfo* discovery);
+
+// Forward declarations of IPC functions
+bool LayerIPC_Init();
+void LayerIPC_Shutdown();
+bool LayerIPC_IsConnected();
+bool LayerIPC_IsProcessEligibleByCurrentHost(DWORD* inheritedParentPid = nullptr);
+// Protect driver WSI creation, retaining ownership only for successful presentation objects.
+void LayerIPC_BeginSwapchainCreation();
+void LayerIPC_EndSwapchainCreation(VkSwapchainKHR swapchain, VkSwapchainKHR oldSwapchain);
+void LayerIPC_SwapchainDestroyed(VkSwapchainKHR swapchain);
+
+// How far the process-local runtime-override hook got in an inherited child
+// renderer (layer_renderer_bootstrap.cpp).
+enum class InheritedRendererBootstrap {
+    // The hook is loaded and finished initializing before Vulkan did.
+    Ready,
+    // The hook DLL could not be loaded at all: nothing in this process will ever
+    // apply the overrides, so the claim that says "this renderer owns them" must
+    // not stand.
+    HookUnavailable,
+    // The hook is loaded but did not report ready in time. It may still finish, so
+    // the claim stands.
+    NotReady,
+};
+InheritedRendererBootstrap LayerBootstrapInheritedRendererHook();
+void LayerIPC_StartHostLifecycleWatcher();
+void LayerIPC_SetTextures(const HANDLE* handles, uint32_t count, uint32_t width, uint32_t height, uint32_t format);
+void LayerIPC_SetFence(HANDLE fenceHandle);
+// Starts a new shared transport generation; call before publishing any handle
+// that is not LayerIPC_SetTextures/LayerIPC_SetFence (those start one themselves).
+void LayerIPC_BeginTransportGeneration();
+void LayerIPC_SignalFrameReady(int32_t textureIndex, uint64_t fenceValue, int64_t timestampQpc = 0,
+                               const FrameCaptureMetadata* metadata = nullptr);
+uint32_t VkFormatToDXGI(uint32_t vkFormat);
+bool IsVkFormatCompatibleWithDXGI(VkFormat vkFormat);
+void LayerIPC_UpdateFrameTiming(uint64_t frameCount, float fps, float avgFps);
+bool LayerIPC_ShouldShowOverlay();
+bool LayerIPC_IsCaptureRequested();
+void LayerIPC_SetCaptureActive(bool active);
+void LayerIPC_SetOverlayActive(bool active);
+uint32_t LayerIPC_GetWriteIndex();
+void LayerIPC_IncrementWriteIndex(uint64_t timestamp);
+void LayerIPC_Log(const char* fmt, ...);
+void LayerIPC_SetLUID(int32_t low, int32_t high);
+
+// SHMEM mode functions (for Vulkan CPU staging)
+void* LayerIPC_GetShmemBuffer();
+void LayerIPC_SetShmemDimensions(uint32_t width, uint32_t height, uint32_t format);
+// void LayerIPC_SignalFrameReady(int32_t textureIndex); // Replaced by overload
+// above
+
+// Logging
+void LayerLog(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+// The layer connected to a host: vulkan_layer.log moves to that host's session directory.
+void LayerRebindLogFile();
+
+// ============================================================================
+// DXVK / VKD3D-Proton Detection Utilities
+// ============================================================================
+
+// Shared with the hook DLL; see hook/runtime/dll_utils.h.
+
+// Global IPC Client
+extern IPCClient g_IPCClient;
+
+// Layer State (legacy shim or integrated into VulkanLayerState)
+// For now, let's keep a simplified version info here if needed
+struct CELayerState {
+    bool initialized = false;
+    std::atomic<bool> whitelisted{false};
+    bool overlayEnabled = true;
+    bool captureEnabled = false;
+    std::string processName;
+};
+extern CELayerState g_LayerState;
+inline std::atomic<uint64_t> g_LayerHostGeneration{0};

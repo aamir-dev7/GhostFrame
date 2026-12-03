@@ -1,0 +1,954 @@
+; =============================================================================
+; GhostFrame Configuration
+; =============================================================================
+; GhostFrame creates this file when config.ini is missing. It does not replace
+; an existing file. Lines beginning with ';' are comments.
+; Changes are reloaded automatically. Settings used to start a recording take
+; effect the next time recording starts.
+
+; =============================================================================
+; BASIC SETTINGS
+; =============================================================================
+
+[Capture]
+; Capture mode: desktop captures the display monitor; game captures only the
+; selected target game (GPU hook or isolated game window, never the desktop).
+mode=desktop
+; Target game executable name when mode=game (for example: game.exe). Empty
+; auto-selects when a single running game is detected.
+target_process=
+
+; Choose how video is captured: auto, inject, wgc, or dxgi_dup.
+; auto follows the application profiles at the end of this file. Applications
+; allowed to use injected capture use it; other windows use WGC, with the
+; fullscreen fallback selected below.
+; inject captures through the injected DLL.
+; wgc captures a window or monitor with Windows Graphics Capture.
+; dxgi_dup captures a monitor with DXGI Desktop Duplication.
+capture_method=auto
+
+; Monitor used by monitor-scope WGC and DXGI Duplication capture.
+; auto uses the target application's window, then an eligible foreground window,
+; then the Windows primary monitor. primary always uses the Windows main display.
+; window requires a matched target window. cursor uses the monitor containing the
+; pointer when recording starts. id:<stable-id> selects one exact physical display;
+; run GhostFrame.exe --list-monitors to list copyable IDs. An explicit selector
+; never silently redirects recording to a different monitor.
+monitor=auto
+
+; Best-effort privacy mask for WGC and DXGI Duplication. When true, video is
+; opaque black (including cursor and overlays) unless the selected window is
+; focused and fullscreen-like, or a fullscreen-like foreground window occupies
+; the selected monitor. Windows focus/bounds detection is not 100% reliable, so
+; this is not a guaranteed privacy or redaction boundary. The check uses passive
+; window-state APIs only; it does not inspect or inject into the captured app.
+; It does not make injection anti-cheat-safe or claim universal approval; use a
+; WGC/DXGI profile with dll_injection=never when injection must be excluded.
+black_when_no_fullscreen_focus=false
+
+; Fullscreen fallback used by auto: dxgi_dup or wgc_window.
+auto_fullscreen_capture=dxgi_dup
+
+[WGC]
+; Windows limitation: while a WGC capture runs, Windows may draw the mouse
+; cursor in software instead of as a hardware cursor, whatever capture_cursor
+; says. DXGI Desktop Duplication (capture_method=dxgi_dup) keeps the hardware
+; cursor.
+; Keep frame delivery even while GhostFrame is delaying video to match audio.
+wgc_active_delay_uniform_cadence=true
+
+; This buffer absorbs short WGC delivery gaps. The size and VRAM limit are upper
+; bounds; GhostFrame does not reserve the full amount up front.
+wgc_smoothness_buffer_enabled=true
+wgc_smoothness_buffer_max_ms=300
+wgc_smoothness_buffer_vram_budget_mb=3000
+; Keep that buffer already converted to the video encoder's format (NV12/P010):
+; same delay and smoothness, 25-62% less video memory. false keeps RGB frames.
+wgc_retained_yuv=true
+; 10-bit recordings keep that buffer packed: the same picture, a third less video memory.
+; false keeps the larger unpacked 10-bit frames.
+wgc_retained_packed_p010=true
+; auto learns a useful minimum at startup. 0 disables the minimum. You can also
+; enter a number of milliseconds up to wgc_smoothness_buffer_max_ms.
+wgc_smoothness_floor_ms=auto
+
+; Leave this false to keep HDR and other sources above 8-bit intact. true allows
+; an 8-bit capture buffer when no 10-bit one is available. bit_depth=10 still
+; needs a 10-bit or HDR source.
+wgc_allow_lossy_bgra8_pool=false
+; true captures on the encoder's GPU device, which has the lowest overhead. false
+; uses a separate capture device, for diagnosis.
+wgc_same_device_capture=true
+
+[Output]
+; Empty paths use the captures folder next to GhostFrame.exe. Relative paths
+; start from the GhostFrame installation folder. %VIDEOS% and %DOCUMENTS% are
+; your Windows Videos and Documents folders (wherever they were moved to);
+; environment variables such as %USERPROFILE% are expanded too.
+; output_dir and screenshot_dir are independent. Set both to use the same custom
+; folder for recordings and screenshots.
+output_dir=%VIDEOS%\GhostFrame
+screenshot_dir=%VIDEOS%\GhostFrame\Screenshots
+; mkv, mp4, or mov. Only MKV is actively tested. MKV is also the safest choice
+; if recording is interrupted: GhostFrame repairs an interrupted MKV recording
+; and keeps everything up to about a second before the interruption.
+container=mkv
+; mp4/mov only. true: write the file in fragments of about a second, so an
+; interrupted recording stays playable and is repaired like an MKV. The audio of a
+; normally stopped fragmented file may then end up to one audio frame (about 20 ms)
+; after the video, because a fragmented file cannot state its exact end.
+; false (default): exact track lengths; an interrupted mp4/mov cannot be repaired.
+fragmented_mp4=false
+
+[Replay]
+; Instant Replay keeps a zero-disk-wear in-memory ring buffer so pressing the
+; save_replay hotkey (Alt+F10) saves the last N seconds instantly.
+enabled=true
+duration_seconds=30
+max_memory_mb=512
+
+[Screenshot]
+; both saves an HDR source twice from the one capture: a native 10-bit
+; BT.2020/PQ AVIF plus a tone-mapped SDR PNG, published under one name that
+; differs only by extension. The two encodes run concurrently, so the pair
+; costs little more than the AVIF alone. A source that is not in HDR has no
+; second variant and still saves exactly one PNG.
+; auto saves an HDR source only as AVIF and an SDR source as PNG. bt709 always
+; saves PNG and tone-maps HDR using the Windows SDR white level, matching
+; forced-SDR video capture.
+color_space=both
+
+[Video]
+; auto picks the best encoder of the GPU that encodes (the game's GPU for inject
+; capture; for screen capture the captured monitor's GPU when it has a usable
+; encoder, else the first GPU that has one): AV1, then HEVC, then
+; H.264, through the vendor's own encoder (NVENC, AMF, Quick Sync) and then
+; Media Foundation. Each candidate is test-opened on that GPU once; with
+; bit_depth auto or 10 an encoder that also does 10-bit/HDR is preferred.
+; av1_auto, hevc_auto and h264_auto pick only from that codec. A named encoder
+; (av1_nvenc, hevc_amf, av1_qsv, h264_mf, ...) is used as given and is never
+; switched silently.
+encoder=auto
+; Output frame rate: original (native display refresh rate) or 1..1000 (30, 60, 120, 240).
+fps=original
+; Quality-First preset: original, high, balanced, or fast.
+quality_preset=original
+; VBR, CBR, CQ, or CQP. AMF and Quick Sync use their own qp setting below.
+; Quick Sync CQ uses QVBR when bitrate and max_bitrate are set, or ICQ when
+; bitrate is empty.
+rate_control=VBR
+bitrate=auto
+max_bitrate=auto
+; Optional VBV/HRD buffer size such as 250Mbps. Empty lets the encoder choose.
+buffer_size=
+; Seconds between keyframes. 0 lets the encoder choose.
+keyframe_interval=2
+; auto, or an encoder profile such as main, high, high10, main10, or rext.
+profile=auto
+; 0-4.
+b_frames=0
+; Extra FFmpeg options in key=value:key=value form. Empty means none.
+custom_options=
+capture_cursor=true
+; auto preserves an HDR source as 10-bit and uses 8-bit for ordinary SDR.
+; Explicit 10-bit needs a compatible source and encoder.
+bit_depth=auto
+; auto follows the captured source. bt709 forces SDR and tone-maps HDR input;
+; bt2020 preserves HDR input as BT.2020/PQ. On an SDR source it selects SDR
+; BT.2020; it does not falsely relabel SDR pixels as PQ.
+color_space=auto
+; auto, full, or limited.
+color_range=limited
+; auto or 420. 422 and 444 are not supported yet.
+chroma_subsampling=auto
+; Nominal HDR mastering/content-light ceiling in nits (100-10000). Screen
+; capture has no measured mastering metadata after desktop composition, so this
+; compatibility value is written consistently to the encoder and container.
+hdr_nominal_peak_nits=1000
+
+[NVENC]
+; p1 is fastest; p7 spends the most time on quality.
+preset=p5
+; hq, ll, ull, or lossless.
+tuning=hq
+; Per-frame multipass:
+; auto - selects qres for CBR or when b_frames>0; otherwise it selects disabled.
+; qres, fullres - manually choose between quarter and full res multipass.
+; disabled - guarantees single-pass and the least encoder work.
+multipass=disabled
+; HEVC/AV1 split encoding shares each frame across physical NVENC engines but
+; still produces one stream.
+; 0 disables it.
+; 1 requests splitting when multiple engines exist and lets the driver choose the strip count.
+; 2, 3, or 4 request that many strips when available.
+split_encode=0
+; Lower values mean higher quality. H.264/HEVC use 0-51. AV1 CQ uses 0-63.
+qp=23
+; lookahead is not a true/false switch:
+; off guarantees lookahead is disabled.
+; auto enables a 20-frame depth;
+; or enter a value between 1-31 (capped at 31-b_frames).
+lookahead=off
+; Spatial AQ spends more bits on detailed parts of each frame. OBS combines this
+; and temporal_aq in its single "Adaptive Quantization" switch.
+spatial_aq=false
+; Temporal AQ shifts bits between frames based on motion.
+temporal_aq=false
+; Spatial AQ strength: 0 lets NVENC choose; 1-15 ranges from weak to aggressive.
+; This has no effect while spatial_aq=false. For an OBS-like enabled setting,
+; set both AQ switches to true and use aq_strength=8.
+aq_strength=8
+; B-Frame as Reference:
+; auto - chooses middle when b_frames>0 and the GPU supports it; otherwise it chooses disabled.
+; disabled - guarantees off;
+; each or middle forces that mode and may fail if unsupported. This has no effect
+; while b_frames=0. each mode can be costly with many B-frames.
+b_ref_mode=disabled
+
+[AMF]
+; Used by h264_amf, hevc_amf, and av1_amf. The AMF runtime comes from the AMD
+; display driver; frames remain GPU-resident on the capture D3D11 device.
+; In addition to the common modes, [Video] rate_control accepts QVBR, HQVBR,
+; HQCBR, and VBR_LATENCY. CQ is the convenient QVBR alias.
+; CQ/QVBR, HQVBR, and HQCBR require AMF PreAnalysis (8-bit SDR only); use VBR,
+; CBR, or CQP for 10-bit/HDR recordings.
+; transcoding, ultralowlatency, lowlatency, webcam, high_quality, or
+; lowlatency_high_quality. transcoding favors throughput and compression over
+; latency, which suits recording; the high_quality usages trade speed for quality.
+usage=transcoding
+; speed, balanced, quality, or high_quality. speed leaves the encoder the most
+; headroom; at recording bitrates the quality difference is small.
+preset=quality
+; Lower is higher quality. CQ/QVBR uses 1-51 (8-bit SDR only). CQP uses 0-51
+; for H.264/HEVC and 1-255 for AV1.
+qp=23
+; off, auto (20 frames), or 1-41. 8-bit SDR non-CQP only; enables PreAnalysis
+; automatically and raises async_depth above the lookahead depth.
+lookahead=off
+; Adaptive quantization. Ignored under CQP. Without PreAnalysis, spatial_aq uses
+; hardware VBAQ/CAQ; with PreAnalysis, it uses PA-CAQ. temporal_aq is 8-bit SDR
+; non-CQP only and enables PreAnalysis automatically (minimum 1-frame lookahead).
+spatial_aq=false
+temporal_aq=false
+; PreAnalysis CAQ strength (0=low, 1=medium, 2=high); applies only when
+; spatial_aq=true with PreAnalysis active.
+aq_strength=1
+; Advanced options below default to safe values and rarely need manual tuning:
+; Frames the encoder may hold in flight. auto keeps 16 and, above 160 fps, about
+; 100 ms of frames (up to 42); 1-42 sets it explicitly.
+;async_depth=auto
+; auto, disabled, or enabled. auto enables PreAnalysis only when CQ/QVBR/HQVBR/
+; HQCBR, lookahead, or temporal_aq needs it (8-bit SDR non-CQP only).
+;preanalysis=auto
+; Legacy pre-encode rate-control pass. Unsupported with CQP and low-latency
+; usages; driver-dependent.
+;preencode=false
+; High-motion quality boost. Ignored under CQP; uses PA high-motion boost (with
+; lookahead) when PreAnalysis is active, otherwise hardware boost.
+;high_motion_quality_boost=false
+; auto, disabled, or enabled. H.264 only and meaningful only when b_frames>0.
+; H.264/AV1 support up to 3 B-frames; HEVC AMF currently exposes none.
+;b_ref_mode=auto
+; Strict streaming controls (set automatically by the live-streaming preset).
+; enforce_hrd is ignored under CQP; filler_data applies only to CBR/HQCBR.
+;enforce_hrd=false
+;filler_data=false
+
+[QuickSync]
+; Used by h264_qsv, hevc_qsv, and av1_qsv through the bundled oneVPL dispatcher.
+; The encoder is derived from the capture D3D11 device and uses direct QSV
+; surface mapping, so no VAAPI layer or CPU frame transfer is involved.
+; [Video] rate_control also accepts QVBR and ICQ. CQ selects QVBR when both
+; bitrate fields are present and ICQ when bitrate is empty.
+; veryfast, faster, fast, medium, slow, slower, or veryslow.
+preset=slow
+; Lower is higher quality. CQ/ICQ uses 1-51. CQP allows 0-51, or 0-255 for AV1.
+qp=23
+; Maximum in-flight processing depth. auto keeps about 100 ms of frames in
+; flight (12 at 120 fps), so GhostFrame's conversion may wait behind the
+; game's GPU work without stalling the encoder; 1-64 sets it explicitly. The
+; oneVPL/FFmpeg default of 4 stalls every frame once that wait exceeds ~3 frames.
+async_depth=auto
+; auto, disabled, or enabled. Low-power mode may restrict other features.
+low_power=auto
+; off, auto (20 frames), or 1-100. H.264 uses native LA/LA_ICQ; HEVC/AV1 use
+; oneVPL ExtBRC lookahead. Lookahead is not compatible with CBR or CQP.
+lookahead=off
+; MB-level bitrate control (H.264/HEVC), extended BRC, and adaptive frame
+; placement. Each accepts auto, disabled, or enabled.
+mbbrc=auto
+extbrc=auto
+adaptive_i=auto
+adaptive_b=auto
+low_delay_brc=auto
+; unknown, displayremoting, videoconference, archive, livestreaming,
+; cameracapture, videosurveillance, gamestreaming, or remotegaming.
+; AV1 currently ignores this oneVPL hint.
+scenario=unknown
+
+[MediaFoundation]
+; Used by encoders ending in _mf.
+; default, cbr, pc_vbr, u_vbr, quality, ld_vbr, g_vbr, or gld_vbr.
+rate_control=pc_vbr
+; Quality target from 0 to 100. Higher values favor image quality.
+quality=80
+; live_streaming, camera_record (requests CFR behavior from the MFT), default,
+; archive, or video_conference.
+scenario=live_streaming
+; true requests hardware encoding. false allows software encoding instead.
+hw_encoding=true
+; -1 uses the MFT default. 0-100 is passed as its quality-vs-speed policy.
+quality_vs_speed=-1
+; Low latency disables B-frames. Leave false for normal recordings.
+low_latency=false
+
+[VideoScaling]
+enabled=false
+; native, 720p, 1080p, 1440p, 4k, or a size such as 1920x1080.
+output_resolution=1080p
+; normal or best.
+quality=best
+; 0-100. Reduce this if edges look too sharp.
+sharpness=100
+
+[Audio]
+; These are the shared encoding defaults for system audio, microphones, and app
+; audio. Individual sources can override them.
+; aac, alac, flac, opus, or pcm.
+codec=flac
+; Kbps. Lossless codecs ignore this value.
+bitrate=320
+; default uses 48000 Hz. You can also enter a positive sample rate such as 44100,
+; 48000, or 96000. Opus always uses 48000 Hz.
+sample_rate=default
+; default uses 24-bit audio for ALAC, FLAC, and PCM. AAC and Opus ignore this
+; setting.
+bit_depth=default
+; false keeps the source's channel layout. true converts the output to stereo.
+downmix=false
+
+[SystemAudio]
+; Records the default Windows output device. Set device to a Windows device name
+; to use a specific output instead.
+enabled=true
+device=
+; Track IDs are 1-255. A list sends this source to more than one track. Sources
+; with the same ID are mixed together.
+track=1
+; Usually omit this. See [AudioSync] before changing it.
+;capture_latency_ms=0
+
+; [SystemAudio.1] through [SystemAudio.8] add more output devices. Their encoding
+; settings come from [Audio] unless overridden. codec, bitrate, sample_rate,
+; bit_depth, and downmix can also be set in any source section.
+;[SystemAudio.1]
+;enabled=true
+;device=Speakers (Realtek)
+;track=11
+;capture_latency_ms=0
+
+[Microphone]
+; Disabled by default so a new installation never records a microphone by surprise.
+enabled=false
+device=
+track=2
+; Usually omit this. See [AudioSync] before changing it.
+;capture_latency_ms=0
+
+; [Microphone.1] through [Microphone.8] add more input devices. Microphone source
+; sections can override the same encoding settings as system-audio sources.
+;[Microphone.1]
+;enabled=true
+;device=Microphone (USB)
+;track=21
+;capture_latency_ms=0
+
+[Hotkeys]
+; Combinations such as Ctrl+Shift+F10 are supported. Empty disables a hotkey,
+; except start_stop, which falls back to F9 so recording always has a toggle.
+start_stop=F9
+; Opens/closes the fullscreen-capable GhostFrame side control panel (ShadowPlay style).
+side_overlay=ALT+Z
+; Saves the Instant Replay rolling buffer when Replay mode is enabled.
+save_replay=ALT+F10
+; Toggles the in-game stats HUD on/off at runtime (no restart required).
+toggle_overlay=CTRL+8
+screenshot=CTRL+0
+; Starts or stops a recording that contains audio but no video.
+audio_only=CTRL+Minus
+pause_resume=CTRL+P
+region_screenshot=CTRL+SHIFT+S
+
+[Overlay]
+; This is the overlay drawn inside injected applications.
+enabled=true
+; Include that overlay in recordings and screenshots, respectively.
+capture_include_overlay=true
+screenshot_include_overlay=true
+; TopLeft, TopRight, BottomLeft, or BottomRight.
+position=TopLeft
+; 0-4096 pixels.
+padding=10
+show_fps=true
+; Shows the frame-time graph.
+show_frametime=true
+; display_change measures when visible screen content changes and includes
+; generated frames and variable-refresh timing. presentation measures calls
+; made by the application. The display-change source falls back automatically
+; while system timing data is unavailable.
+frametime_source=display_change
+show_cpu=true
+show_gpu=true
+show_ram=true
+show_vram=true
+show_recording=true
+; Shows a blinking NOT RECORDING warning inside the inject overlay when a hooked
+; game is idle.
+warn_not_recording=false
+; Shows whether supported frame generation is active.
+show_fg=true
+; Shows PC latency. Reflex/PCL pipeline markers improve frame correlation and
+; produce "PC Latency~" because average input wait is still estimated. Without
+; markers, "Latency est." combines measured Present-to-display time with frame
+; cadence. Neither value includes peripheral or physical display-scanout delay.
+show_system_latency=true
+; How the values are arranged. Changes apply while a game runs.
+;   hero   - large FPS with its graph, GPU and CPU in one table
+;   list   - one row per value, grouped, with aligned columns
+;   meters - load and memory as bars
+;   strip  - a narrow band along the screen edge, for the least covered area
+layout=hero
+; Any installed font, by the name Windows lists. auto uses Bahnschrift SemiBold,
+; or Segoe UI if it is missing. Good alternatives: Segoe UI Semibold,
+; Bahnschrift SemiBold SemiCondensed (narrower, suits layout=strip),
+; Cascadia Mono SemiBold, Consolas, Tahoma. A font that is not installed falls
+; back to auto. Font settings apply the next time the game starts.
+font=auto
+; 100 (thin) to 900 (black). auto draws a font that names its weight as designed
+; and any other font bold.
+font_weight=auto
+; Size in pixels at 100% Windows display scale. 0 uses 14.
+font_size=0
+; Corner radius in pixels. 0 makes square corners.
+rounded_corners=8
+; Milliseconds. 0 updates text every rendered frame.
+text_update_interval=500
+
+; Colors use six RGB hex digits. A leading # is optional. bg_alpha uses 0 for a
+; transparent background and 1 for an opaque one.
+bg_color=000000
+bg_alpha=0.72
+fps_color=B8FA05
+cpu_color=2E9762
+gpu_color=2E9762
+ram_color=C26693
+vram_color=AD5F26
+frametime_color=B8FA05
+text_color=FFFFFF
+text_outline=true
+text_outline_color=000000
+; Outline thickness from 0 to 32 pixels.
+text_outline_thickness=1.5
+load_color_low=2E9762
+load_color_med=FFCF00
+load_color_high=FF0000
+; auto matches the Windows SDR-white calibration of the game's current monitor.
+; Otherwise enter an explicit 1-10000 nit overlay paper white.
+hdr_paper_white=auto
+
+[HardwareSensors]
+; Optional LibreHardwareMonitor bridge for CPU/GPU temperature, package power,
+; GPU fan RPM, core/memory clocks and GPU core voltage. A contained child owned
+; by the dedicated sensor service loads it, never the injected game process.
+; auto uses it when all required plugin files exist; on additionally warns when
+; they are missing; off disables it.
+enabled=auto
+; Polling interval in milliseconds (250-10000).
+poll_interval_ms=1000
+; Where values come from. auto reads NVIDIA GPU values (on a machine with one GPU)
+; and CPU clocks directly from the driver and Windows, without driver install or
+; administrator rights, and starts LibreHardwareMonitor only for the rest (CPU
+; temperature and power, fan, voltage, other GPUs). native never starts
+; LibreHardwareMonitor; lhm reads everything through it as before.
+backend=auto
+; Each value is off, auto, or an exact LibreHardwareMonitor identifier such as
+; /gpu-nvidia/0/temperature/0. Auto GPU selection follows the GPU with the
+; highest reported GPU Core load. Temperature, power and fan are appended to the
+; existing CPU/GPU overlay rows; clocks and voltage get their own row, shown only
+; while at least one of their sensors is readable. [Overlay] show_cpu/show_gpu
+; remain the display toggles.
+; A metric the driver cannot read is reported as unavailable, not as zero: CPU
+; temperature, package power and core clock need the PawnIO kernel driver and
+; stay blank unless the elevation service is installed (tray menu) or
+; GhostFrame runs as administrator.
+cpu_temperature=auto
+gpu_temperature=auto
+cpu_package_power=auto
+gpu_package_power=auto
+gpu_fan=auto
+; Auto averages P-cores on hybrid CPUs, otherwise all readable physical cores.
+; CPU Clocks also shows the highest core clock in parentheses; off hides both.
+cpu_core_clock=auto
+gpu_core_clock=auto
+gpu_memory_clock=auto
+gpu_voltage=auto
+
+[DesktopOverlay]
+; This small screen-corner window works without injection and is useful with WGC
+; or DXGI capture.
+; mode 0 shows a recording indicator.
+; mode 1 also shows a NOT RECORDING warning.
+; mode 2 shows only the warning.
+enabled=true
+; Indicator size is 10-200 pixels. pad is its distance from the screen edges,
+; from 0 to 100 pixels.
+size=20
+pad=20
+; 0=BottomRight, 1=BottomLeft, 2=TopRight, 3=TopLeft.
+pos=0
+mode=2
+; Allow DesktopOverlay to remain active and warn even when the injected overlay
+; is running. Defaults to false to avoid GDI popups over fullscreen/MPO games.
+coexist_with_inject=false
+; always_render keeps a nearly invisible window present even when there is no
+; indicator to show. It can help in a few window/VRR cases, but normally stays
+; false. always_render_only_when_game limits that keepalive to warning targets and
+; has no effect unless always_render is true.
+always_render=false
+always_render_only_when_game=false
+; Shows live encoder-capacity, recovery, and video-degraded recording warnings.
+show_encoder_overload_warnings=true
+; After focus changes, wait this many milliseconds for the intended window before
+; deciding whether to show NOT RECORDING. Valid range: 0-10000.
+foreground_acquire_grace_ms=2000
+; Profiles that have both process and a video route trigger the NOT RECORDING
+; warning automatically. The legacy process_list fallback is only needed for
+; processes without a profile — and can be removed from new configs entirely.
+
+[WindowHeartbeat]
+; Experimental, untested recovery for background games whose picture freezes
+; until their window is resized (suspected to come from multi-plane overlays, e.g.
+; a game limited to 30 fps in the background). It assumes the freeze leaves the
+; game's Present call blocked; with another cause it does nothing.
+; Independent of capture and DesktopOverlay.
+; While an enabled process has a visible background window, GhostFrame watches
+; its Present calls in the elevation service's display trace. When one has not
+; returned for longer than the GPU timeout (TdrDelay, 2 s by default), it moves
+; the window by 1 pixel and back, and if that does not help, makes it 1 pixel
+; narrower and back - what a manual resize does. One attempt per stall; every
+; step and its outcome is logged ([WindowHeartbeat]).
+; It does not inject a DLL, open the game's memory, steal focus or simulate input,
+; and never touches the foreground window. Needs the elevation service, or GhostFrame running as administrator.
+; This global default applies only to process-backed profiles; a profile can use
+; WindowHeartbeat.enabled=true or false to override it.
+enabled=false
+
+; =============================================================================
+; ADVANCED SETTINGS
+; =============================================================================
+
+[Graphics]
+; These settings affect injected applications only. default leaves the
+; application's setting alone.
+; vsync_mode: default, off, fifo, adaptive, or mailbox. fifo is normal V-Sync.
+; Borderless DirectDraw games get fixed-refresh pacing with fifo, not VRR.
+; With DLSS frame generation, off and fifo/adaptive also reach the frame
+; generation runtime as the driver's V-Sync setting, inside the game process
+; only; mailbox and default leave the driver setting alone.
+vsync_mode=default
+; anisotropic_filtering: default, off, 2x, 4x, 8x, or 16x.
+anisotropic_filtering=default
+; safe avoids special-purpose samplers. aggressive changes more samplers.
+sampler_override_mode=safe
+; mip_mapping: default, nearest, bilinear, or trilinear.
+; Overrides only samplers that already use mipmaps; it cannot create missing mip levels.
+mip_mapping=default
+; mip_bias is default or a number from -16 to 15.99. Negative values sharpen
+; distant textures. strict replaces the application's bias, offset adds to it,
+; and base adjusts only negative application bias.
+mip_bias=default
+mip_bias_mode=strict
+; mip_bias_min / mip_bias_max: default or a number from -16 to 15.99. They keep
+; the application's own bias but stop it from going past a bound, e.g.
+; mip_bias_min=-2.0 pulls a -3.5 back to -2.0 and leaves -1.0 alone. Applied
+; last, after mip_bias. min must not be above max.
+mip_bias_min=default
+mip_bias_max=default
+; true forces mip bias to zero and takes precedence over the settings above.
+force_mip_bias_clamp=false
+; on forces NVIDIA's High Quality (HQ) texture filtering LOD spread
+; (FERMI_UNOPT_LOD_SPREAD) in Vulkan and OpenGL. There, unlike in D3D10-12, the
+; driver keeps the lower Quality (Q) spread even when HQ is selected, which adds
+; temporal shimmering with negative mip bias and blur with positive mip bias.
+; NVIDIA GPUs only. It patches the driver in memory inside the game process, which
+; some anti-cheat systems object to: leave it off for competitive online games.
+nv_lod_spread_fix=off
+; DirectDraw/DX7 only. on draws the overlay through the game's own Direct3D 7
+; device, without reading 3D frames back. off keeps the overlay but draws every frame
+; through the slower CPU path; use it only to diagnose a legacy driver.
+legacy_d3d_native_overlay=on
+; -1 leaves the application alone. Other valid values are 0-6.
+cpu_prerender_limit=-1
+; -1 leaves the application alone. Other valid values are 2-6.
+backbuffer_count=-1
+
+[DLSS]
+; DLSS overrides affect injected applications only. default leaves the game alone.
+; auto exposure and exposure normalization accept default, on, or off.
+dlss_auto_exposure=default
+dlss_exposure_normalization=default
+; Presets accept A-Z or default.
+dlss_preset_dlaa=default
+dlss_preset_quality=default
+dlss_preset_balanced=default
+dlss_preset_performance=default
+dlss_preset_ultra_performance=default
+dlss_preset_ultra_quality=default
+; This older setting is a fallback for all SR quality modes. A per-mode setting
+; above takes precedence.
+dlss_sr_preset=default
+dlss_rr_preset_dlaa=default
+dlss_rr_preset_quality=default
+dlss_rr_preset_balanced=default
+dlss_rr_preset_performance=default
+dlss_rr_preset_ultra_performance=default
+dlss_rr_preset_ultra_quality=default
+; This older setting is a fallback for all Ray Reconstruction quality modes. A
+; per-mode setting above takes precedence.
+dlss_rr_preset=default
+; Sharpening accepts default, off, or a value from 0 to 1.
+dlss_sharpening=default
+; Frame-generation multiplier: default, 2x, 3x, or 4x. This travels the NGX /
+; Streamline parameter channel: GhostFrame rewrites the multiplier the game
+; asks for on each evaluation. For the driver-level equivalent - the one NVIDIA
+; Profile Inspector writes, which also reaches 5x and 6x - use
+; dlss_fg_fixed_count below.
+dlss_fg_factor=default
+; DLSS Frame Generation driver settings. These are the four keys NVIDIA Profile
+; Inspector exposes as "DLSS-FG - Forced Mode", "DLSS-MFG - Fixed Frame
+; Generation Count", "DLSS-MFG - Dynamic Frame Generation Count" and
+; "DLSS-MFG - Target Dynamic Frame Rate". The DLSS frame generation runtime
+; reads them out of the NVIDIA driver settings itself; GhostFrame answers
+; that read inside the game process only, so nothing is written to your driver
+; profiles and no other application is affected.
+;
+; Dynamic mode needs a recent driver and DLSS frame generation runtime (NVIDIA
+; documents driver 595.97 or newer for the full feature). On an older runtime
+; the keys are simply never read and nothing changes.
+;
+; dlss_fg_mode: default leaves the game's own choice alone.
+;   off     - frame generation is forced off
+;   fixed   - frame generation is forced on with a fixed cadence
+;   auto    - the runtime decides whether to generate frames
+;   dynamic - multi-frame generation varies its cadence to hold a target rate
+dlss_fg_mode=default
+; Fixed cadence used in fixed mode: default, or 2x to 6x.
+dlss_fg_fixed_count=default
+; Ceiling for dynamic mode ("up to Nx"): default, or 2x to 6x.
+dlss_fg_dynamic_max=default
+; Frame rate dynamic mode aims for: default, max_refresh (the display's maximum
+; refresh rate), or a number from 1 to 1000.
+dlss_fg_target_fps=default
+;
+; dlss_fg_mode=dynamic and dlss_fg_factor are mutually exclusive: the runtime
+; cannot both pick a cadence per frame and be told a fixed one on every
+; evaluation, so a configured dlss_fg_factor stands down and the log says so.
+; Frame-generation render preset letter: default, or A-Z. NVIDIA ships A and B
+; so far (A disables and B enables the runtime's UI recomposition); later letters
+; are accepted here and take effect once a runtime defines them. Unlike the SR/RR
+; presets above, the game never sets this one: nvngx_dlssg.dll reads it from the
+; NVIDIA driver settings, so GhostFrame answers that read inside the game
+; process only. Nothing is written to your driver profiles. Requires a DLSS frame
+; generation runtime of 310.6 or newer; older ones ignore presets entirely.
+dlss_fg_preset=default
+; NVIDIA's on-screen DLSS indicator (super resolution and frame generation).
+; default leaves the machine's ShowDlssIndicator registry setting alone; on and
+; off answer the NGX runtime's probe inside the game process only, so nothing is
+; written to the registry and other applications are unaffected.
+dlss_debug_overlay=default
+; NVIDIA NGX over-the-air (OTA) updates for this process. The driver's downloaded
+; plugins (%ProgramData%\NVIDIA\NGX\models) can win over the DLL paths below; a
+; game that then runs the driver's Streamline set gets no sl.* override at all,
+; rather than a version-mixed one.
+;   default  Leave every OTA decision to the driver.
+;   off      Refuse the nvngx_update.exe launch; NVIDIA's runtime then uses the
+;            files already in its cache.
+;   on       Never refuse it, and turn the DLL path overrides below off so the
+;            driver's own OTA files load.
+; off cannot reliably keep plugins the driver downloaded earlier out: GhostFrame
+; is injected about half a second after the game starts, and a game that starts
+; Streamline right away (Alan Wake 2 does) has chosen its plugins by then
+; (hook_debug.log: "slInit seen through CE=0"). Update launches from before the
+; injection are not covered either. Nothing is written to the registry, the
+; driver's configuration or the model store; all of it applies inside the game.
+ngx_ota=default
+; NVIDIA NGX's own diagnostic log. on (the shipped default) sets NGX's log level to 1
+; and routes its log file into GhostFrame's session directory next to the other
+; logs; verbose does the same at level 2; off sets level 0 and leaves NGX's log where
+; NGX puts it; default leaves NGX untouched. Useful when a DLSS/Streamline override
+; does not apply and NGX's account of which files it chose is the missing half.
+ngx_log=on
+; The DLL path overrides below are implemented by GhostFrame's injected hook.
+; They are not NVIDIA's official DLL override feature and are not anti-cheat safe.
+; Read the safe/unsafe application-profile examples at the end before using them.
+; Empty uses the normal DLL search path. Use an absolute DLL or folder path here.
+dlss_sr_dll_path=
+dlss_rr_dll_path=
+dlss_fg_dll_path=
+; streamline_dll_path replaces the game's sl.* plugin set with the one in this
+; folder, within the same Streamline generation only: 1.x and 2.x are not
+; interchangeable (a 1.x game such as The Witcher 3 would not even start), so a
+; substitution across generations is refused. A third-party bridge that already
+; runs Streamline 2.x for a 1.x game is recognized, and this override then works
+; within that 2.x set. Without a bridge, newer DLSS reaches a 1.x game through
+; dlss_sr_dll_path and dlss_fg_dll_path above, or through streamline_upgrade below.
+streamline_dll_path=
+; streamline_upgrade=on runs the Streamline 2.x set from streamline_dll_path beside a
+; game's own Streamline 1.x and translates the game's calls to it, so DLSS frame
+; generation and multi frame generation work in a 1.x title. It happens in memory only;
+; no file is renamed or patched. Validated in The Witcher 3 (DLSS super resolution and
+; 4x multi frame generation); other 1.x titles are untested, and anything GhostFrame
+; has not verified is refused and logged rather than guessed.
+; Requirements: streamline_dll_path points at a complete 2.x set (sl.interposer,
+; sl.common, sl.dlss, sl.dlss_g, sl.reflex, sl.pcl and the matching nvngx_* files);
+; keep dlss_sr_dll_path and dlss_fg_dll_path on the same folder. The set runs exactly as
+; staged, with its over-the-air updates off; its version is read from the files, so a
+; newer set needs no config change.
+; It activates only when the game really runs 1.x and the folder really holds 2.x, and
+; only completely: a refusal leaves the game as it was. It must take over before the
+; game creates its graphics device; arriving later is logged.
+; Off by default. More invasive than the path overrides above and NOT anti-cheat safe.
+streamline_upgrade=false
+
+[Runtime]
+; auto (default): GhostFrame runs every helper role (inject, media, logger) as its own
+; GhostFrame.exe process, so a crash inside capture or encoding cannot take the app down
+; and every recording starts in a fresh process; programs that use ghostframe_core.dll run them on
+; threads inside their own process. on: always separate processes. off: always threads
+; inside the client process (for testing the in-process engine with the app).
+; Read when the runtime starts.
+isolated_helpers=auto
+
+[Performance]
+; GhostFrame process priority: idle, below_normal, normal, above_normal, high,
+; or realtime. Avoid realtime for normal use because it can make Windows less
+; responsive.
+process_priority=high
+; GPU thread priority for GhostFrame's D3D11 devices, from -7 to 7. 0 is adaptive.
+gpu_priority=7
+; auto, off, idle, below_normal, normal, above_normal, high, or realtime.
+; high and realtime may require administrator rights.
+gpu_scheduling_priority=auto
+
+[AudioSync]
+; Usually leave these settings alone. GhostFrame can measure how late system
+; and app audio arrives and delay video to match it. It never moves live audio
+; earlier. Microphones have a separate timing value.
+; With autodetect enabled, audio_capture_latency_ms=0 measures the default output
+; device. A positive value is a manual delay in milliseconds and skips that test.
+audio_latency_autodetect=true
+audio_capture_latency_ms=0
+; WGC and DXGI duplication video times are screen times that already trail the game's frames
+; by its frame queue. When the game's display timing is available, that measured queue is
+; taken off the audio delay so audio is not pulled early. false applies the full amount.
+screen_grab_queue_compensation=true
+; Manual microphone timing adjustment in milliseconds. 0 leaves it unchanged.
+mic_capture_latency_ms=0
+
+[Logging]
+; off, error, warn, info, debug, or trace. trace also writes the most diagnostic data.
+log_level=trace
+; Optional subfolder below logs for crash dumps. Empty puts dumps directly in logs.
+; Absolute paths and .. are ignored here.
+crash_dump_dir=
+
+; =============================================================================
+; TROUBLESHOOTING
+; =============================================================================
+
+[Diagnostics]
+; Leave these at their defaults unless you are investigating a specific problem.
+; Skip a WGC producer flush when capture and encoding use different devices.
+wgc_skip_split_device_flush=false
+; off, mandatory, or full. Changes WGC video-memory reservation experiments.
+wgc_video_memory_reservation=off
+; With log_level=trace, record the display pipeline while a game runs and save it into
+; the session's log folder when the screen stops updating (up to 256 MB per file).
+; Read when GhostFrame starts.
+display_stall_trace=false
+
+; =============================================================================
+; APPLICATION PROFILES
+; =============================================================================
+
+; Profiles keep one application's video source, DLL injection policy, app audio, and
+; setting overrides together. Use any clear name after "Profile.". There is no
+; fixed limit.
+;
+; process selects the application by executable name or image-path suffix. It is
+; needed for injection, app audio, and per-app overrides. Names and paths are
+; case-insensitive. Examples:
+;   process=game.exe
+;   process=GameFolder\game.exe
+;   process=C:\Games\GameFolder\game.exe
+; A path suffix must start at a folder boundary. If profiles for both game.exe
+; and a matching path exist, the longer/more-specific path profile wins. Quote
+; the path if window_title syntax is also used on the same process line:
+;   process="C:\Games\GameFolder\game.exe":"Game Window":exact
+; window_title is optional and helps select the right window when one process
+; owns several. It can also be used alone for WGC or DXGI capture.
+; window_match controls window_title only: exact matches the whole title, contains
+; finds the text anywhere in the title, and contains_or_class also checks the
+; window's class name. It is ignored when window_title is empty.
+;
+; audio_enabled=true records audio from process. audio_track accepts IDs from 1
+; to 255 and can contain a comma-separated list. The other audio_* fields are
+; optional; when omitted, they use [Audio]. Do not put the same application on
+; the same track through both system audio and app audio, or it may sound hollow
+; or metallic.
+;
+; A profile has two kinds of keys:
+; - Profile fields use the bare names shown below: process, window_title,
+;   window_match, video_capture, monitor, dll_injection, and audio_*.
+; - Any other setting is overridden as Section.key, naming the section it has
+;   above: fps under [Video] becomes Video.fps=60, dlss_fg_factor under [DLSS]
+;   becomes DLSS.dlss_fg_factor=3x.
+; A key that exists in only one section (dlss_fg_factor, vsync_mode) also works
+; without its section. A bare key that several sections share (enabled, fps,
+; bitrate, preset, qp, device, display_gamma, ...) changes all of them, which is
+; rarely intended; GhostFrame logs a warning naming those sections.
+; WindowHeartbeat.enabled=true enables background presentation-stall recovery.
+; Any [DesktopOverlay] setting can also be overridden this way. A process profile
+; with a video route is automatically a NOT RECORDING warning target, so it does
+; not also need to be listed in DesktopOverlay.process_list.
+;
+;[Profile.My Game]
+;process=game.exe
+; Optional. Use these only when the process name alone does not identify the
+; right window.
+;window_title=My Game
+;window_match=contains
+;
+; Choose the video source for this application:
+; inherit = use capture_method from [Capture]. With capture_method=auto, this
+;           normally uses injected capture.
+; inject = capture through the injected DLL. This also enables the injected
+;          overlay and graphics overrides; no second setting is needed.
+; wgc = capture this window with Windows Graphics Capture.
+; dxgi_dup = capture this window's monitor with DXGI Desktop Duplication.
+; none = do not capture video for this profile.
+;video_capture=inherit
+; Optional monitor override for monitor-scope capture: auto, primary, window,
+; cursor, or id:<stable-id> from GhostFrame.exe --list-monitors. For a DXGI
+; profile, auto/window captures the monitor containing this profile's window.
+;monitor=window
+;
+; DLL injection normally follows the selected video source: inject loads the DLL;
+; wgc, dxgi_dup, and none do not. inherit follows whichever source [Capture]
+; selects. dll_injection is only needed to override that behavior:
+; always = also load the DLL with WGC, DXGI Duplication, or no video so the
+;          injected overlay and graphics overrides can work.
+; never = block DLL loading. If the selected video source is inject, this profile
+;         has no video route. This also keeps GhostFrame's Vulkan layer out:
+;         the layer only enters applications that are injection targets.
+; when_needed = the normal behavior described above. This value remains accepted,
+;               but the setting can simply be left out.
+;
+; Choosing inject or always can trigger anti-cheat protection. Do not use either
+; with multiplayer or anti-cheat software unless you know injection is permitted.
+;
+;audio_enabled=true
+;audio_track=3
+;audio_codec=aac
+;audio_bitrate=192
+;audio_sample_rate=default
+;audio_bit_depth=default
+;audio_downmix=false
+;audio_capture_latency_ms=0
+;Video.encoder=hevc_nvenc
+;Video.fps=60
+;Graphics.vsync_mode=off
+;Graphics.nv_lod_spread_fix=on
+;Graphics.display_gamma=srgb
+;Graphics.gamma_source=2.2
+;FpsLimiter.general_enabled=true
+;FpsLimiter.general_fps=120
+;DLSS.dlss_preset_quality=K
+;DLSS.dlss_fg_factor=3x
+;DLSS.dlss_fg_preset=B
+;DLSS.dlss_fg_mode=dynamic
+;DLSS.dlss_fg_dynamic_max=6x
+;DLSS.dlss_fg_target_fps=max_refresh
+;DLSS.dlss_debug_overlay=on
+;UE5.force_ray_reconstruction=on
+;UE5.ray_reconstruction_optimal_settings=full
+;UE5.custom_cvar_overrides=r.SSR.Temporal=0,tonemapper_sharpen=0.5
+;UE5.disable_post_processing_effects=on
+;UE5.tonemapper_sharpen=0.5
+;UE5.internal_fps_limit=60
+;UE5.internal_anisotropic_filtering=8x
+;UE5.internal_texture_mip_bias=-2
+;UE5.display_gamma=srgb
+;UE5.depth_of_field=off
+;UE5.dlss_super_resolution=on
+;UE5.dlss_super_resolution_quality=performance
+;UE5.hdr_output=on
+;UE5.hdr_peak_luminance=1000
+;UE5.hdr_paper_white=200
+;UE5.hdr_ui_luminance=200
+;UE5.hdr_min_luminance=0.01
+;UE5.hdr_color_gamut=rec2020
+; Third-party tool paths can be overridden per application. Values follow the
+; same file/folder rules as [ThirdParty] above; empty uses the global path.
+; ThirdParty.custom_dll_paths=off clears a global custom_dll_paths list.
+; Changing them requires relaunching the game.
+;ThirdParty.reshade_dll_path=C:\tools\reshade
+;ThirdParty.optiscaler_dll_path=C:\tools\OptiScaler.dll
+;ThirdParty.specialk_dll_path=C:\tools\specialk
+;ThirdParty.custom_dll_paths='C:\tools\plugin 1.dll','C:\tools\plugin 2.dll'
+;DesktopOverlay.enabled=true
+;DesktopOverlay.mode=2
+;DesktopOverlay.pos=0
+
+; Example: capture Heroes of the Storm through DXGI Desktop Duplication, show the
+; desktop warning, and record its audio to tracks 1 and 2. DXGI Duplication does
+; not normally inject; never is an optional safety lock here.
+;[Profile.hots]
+;process=HeroesOfTheStorm_x64.exe
+;video_capture=dxgi_dup
+;dll_injection=never
+;DesktopOverlay.enabled=true
+;audio_enabled=true
+;audio_track=1,2
+
+; Example: capture through the injected DLL. Injection is used because the
+; selected video source needs it; the injected overlay and graphics overrides
+; are available as well. No dll_injection setting is needed.
+;[Profile.Injected Example]
+;process=InjectedGame.exe
+;video_capture=inject
+
+; Example: capture a game's monitor through DXGI Desktop Duplication while
+; keeping DLL injection enabled for the injected overlay and graphics overrides.
+; Anti-cheat software still sees the injected DLL.
+;[Profile.DXGI Overlay Example]
+;process=DxgiOverlayGame.exe
+;video_capture=dxgi_dup
+;dll_injection=always
+
+; ANTI-CHEAT SAFETY
+;   Safe:   video_capture=wgc or dxgi_dup with dll_injection=never. No DLL is
+;           loaded into the game.
+;   Unsafe: video_capture=inject, or dll_injection=always. GhostFrame's DLL is
+;           loaded into the game, which anti-cheat software can detect. Do not use
+;           either with multiplayer games or anti-cheat software.
+;
+; Example of a safe profile: WGC capture without injection, with black video while
+; the game is not focused and fullscreen, and the desktop NOT RECORDING warning.
+;[Profile.Safe WGC Example]
+;process=SafeGame.exe
+;video_capture=wgc
+;dll_injection=never
+;Capture.black_when_no_fullscreen_focus=true
+;DesktopOverlay.enabled=true
+;DesktopOverlay.mode=2
