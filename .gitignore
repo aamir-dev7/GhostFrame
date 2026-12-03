@@ -1,7 +1,7 @@
 # Build artifacts & intermediate outputs
-build/
-out/
-dist/
+/build/
+/out/
+/dist/
 *.obj
 *.o
 *.pdb
@@ -11,10 +11,10 @@ dist/
 *.res
 
 # Runtime logs, recordings & screenshots
-logs/
-captures/
-screenshots/
-bak/
+/logs/
+/captures/
+/screenshots/
+/bak/
 *.log
 *.dmp
 *.tmp
