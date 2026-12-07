@@ -146,7 +146,6 @@ ExistingInstall ReadExistingInstall(const std::wstring& candidateDirectory) {
     existing.registered = !existing.directory.empty();
     const std::wstring directory = existing.registered ? existing.directory : candidateDirectory;
     existing.state.installed = existing.registered || (!directory.empty() && PathExists(JoinPath(directory, kAppExe)));
-    existing.state.pawnIoInstalled = IsPawnIoInstalled();
     existing.state.desktopShortcut = OwnedShortcutExists(DesktopShortcutPath(), directory);
     existing.state.startMenuShortcut = OwnedShortcutExists(StartMenuShortcutPath(), directory);
 

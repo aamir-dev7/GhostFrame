@@ -464,11 +464,11 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
                     src.config.processName.empty() ? "-" : src.config.processName.c_str());
                 DLL_Log(
                     "[STOP AUDIO INGEST] Source %zu: track=%d starve=%llu dedup=%llu/%u resync=%llu/%u "
-                    "reservoirPeakMs=%lld process=%s",
+                    "pinnedPreserved=%llu reservoirPeakMs=%lld process=%s",
                     i, src.track, (unsigned long long)src.timelineStarvationDropSamples,
                     (unsigned long long)src.timelineDuplicateDropSamples, src.timelineDuplicateDropEvents,
                     (unsigned long long)src.timelineResyncSuppressedSamples, src.timelineResyncEvents,
-                    (long long)audioIngestReservoirPeakMs,
+                    (unsigned long long)src.packetTimelinePreservedSamples, (long long)audioIngestReservoirPeakMs,
                     src.config.processName.empty() ? "-" : src.config.processName.c_str());
                 if (src.timelineStarvationDropSamples > 0) {
                     DLL_Log(
@@ -536,6 +536,7 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
             src.qpcAlignedWrittenSamples = 0;
             src.packetTimelineGapSamples = 0;
             src.packetTimelineOverlapSamples = 0;
+        src.packetTimelinePreservedSamples = 0;
             src.steadyPlacement = {};
             src.placementDrift = {};
             src.startupRebasedGapSamples = 0;

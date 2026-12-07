@@ -1,11 +1,11 @@
 // Everything that crosses into the installed program: the elevated service and
-// autostart role, the PawnIO driver role, and launching it again as the user.
+// autostart role, and launching it again as the user.
 //
-// GhostFrame owns its service staging, its startup registration and its
-// driver setup (ghostframe/elevation/elevation_setup.cpp, startup_autostart.cpp,
-// pawnio_setup.cpp). Setup deliberately calls the installed program's own roles
-// instead of re-implementing them, so an installation and the tray toggles can
-// never disagree about what "service enabled" means.
+// GhostFrame owns its service staging and its startup registration
+// (ghostframe/elevation/elevation_setup.cpp, startup_autostart.cpp). Setup
+// deliberately calls the installed program's own roles instead of
+// re-implementing them, so an installation and the tray toggles can never
+// disagree about what "service enabled" means.
 
 #include "setup.h"
 
@@ -17,7 +17,6 @@ namespace ce::setup {
 namespace {
 
 constexpr DWORD kRoleTimeoutMilliseconds = 3 * 60 * 1000;
-constexpr DWORD kPawnIoTimeoutMilliseconds = 11 * 60 * 1000;
 
 // Runs an elevated child without a window and waits for it. The child inherits
 // setup's elevation, so no further prompt appears.
@@ -47,16 +46,6 @@ DWORD RunHidden(const std::wstring& exe, const std::wstring& arguments, const st
 }
 
 }  // namespace
-
-bool IsPawnIoInstalled() {
-    HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\PawnIO", 0,
-                      KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS)
-        return false;
-    RegCloseKey(key);
-    return true;
-}
-
 DWORD InteractiveShellProcess() {
     DWORD processId = 0;
     if (HWND shell = GetShellWindow())
@@ -114,17 +103,6 @@ DWORD RunIntegrationRole(const IntegrationRequest& request) {
     Log("role: installer-setup finished with %lu", static_cast<unsigned long>(result));
     return result;
 }
-
-DWORD RunPawnIoRole(const std::wstring& directory) {
-    const std::wstring exe = JoinPath(directory, kAppExe);
-    if (!PathExists(exe))
-        return ERROR_FILE_NOT_FOUND;
-    Log("role: PawnIO driver setup");
-    const DWORD result = RunHidden(exe, L"--install-pawnio", directory, kPawnIoTimeoutMilliseconds);
-    Log("role: PawnIO driver setup finished with %lu", static_cast<unsigned long>(result));
-    return result;
-}
-
 bool LaunchAsInteractiveUser(const std::wstring& exePath, const std::wstring& arguments, const std::wstring& workDir) {
     // Setup is elevated; the program must not inherit that. Borrow the desktop
     // shell's token - the same unelevated identity a double-click would use.

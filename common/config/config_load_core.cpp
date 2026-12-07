@@ -225,8 +225,8 @@ void LoadCoreSettings(ConfigReader& reader, AppConfig& config, const std::string
     }
 
     config.processPriority =
-        NormalizePriorityString(reader.GetStr("Performance", "process_priority", "high"), "above_normal", false);
-    config.video.gpuPriority = reader.GetBoundedInt("Performance", "gpu_priority", 7, -7, 7);
+        NormalizePriorityString(reader.GetStr("Performance", "process_priority", "above_normal"), "above_normal", false);
+    config.video.gpuPriority = reader.GetBoundedInt("Performance", "gpu_priority", 0, -7, 7);
     config.gpuSchedulingPriority =
         NormalizePriorityString(reader.GetStr("Performance", "gpu_scheduling_priority", "auto"), "off", true);
     config.copyQueuePriority =

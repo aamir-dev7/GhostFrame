@@ -7,8 +7,8 @@
 
 namespace {
 
-constexpr size_t kMaxObservedECLBatches = 128;
-constexpr size_t kCombinedECLBatchCapacity = 129;
+constexpr size_t kMaxObservedECLBatches = 96;
+constexpr size_t kCombinedECLBatchCapacity = 97;
 
 // Unpadded (40 bytes on x64): the per-thread trace holds 128 of them, and the hook DLL's thread-local template has a
 // hard ceiling (16 KiB; a 48-byte entry took it to 17184 bytes).

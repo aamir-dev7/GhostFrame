@@ -30,8 +30,7 @@ inline bool IsClientHelperLaunch(const char* tail) {
     const std::string_view text(tail);
     const std::string_view first = text.substr(0, text.find_first_of(" \t"));
     constexpr std::string_view kCommands[] = {"--mode=inject",   "--mode=media",      "--mode=logger",
-                                              "--mode=sensors",  "--ce-setup",        "--process-loopback-worker",
-                                              "--sensor-bridge", "--install-pawnio", "--uninstall-pawnio"};
+                                              "--mode=sensors",  "--ce-setup",        "--process-loopback-worker"};
     for (const std::string_view command : kCommands) {
         if (first == command)
             return true;

@@ -27,7 +27,7 @@ struct RuntimeOptions {
     std::string logsRoot;
     HINSTANCE windowModule = nullptr;
     uint32_t features = 0;
-    bool startMediaWithRuntime = false;
+    bool startMediaWithRuntime = true;
     int64_t clientStartUs = 0;
     int64_t clientUiUs = 0;
 };

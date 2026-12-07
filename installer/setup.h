@@ -213,7 +213,6 @@ struct InstallResult {
     bool configWritten = false;
     bool templateWritten = false;
     bool rebootRecommended = false;
-    bool pawnIoInstalled = false;
     bool serviceEnabled = false;
     bool startupConfigured = false;
     bool launched = false;
@@ -288,7 +287,5 @@ struct IntegrationRequest {
 DWORD RunIntegrationRole(const IntegrationRequest& request);
 bool ResolveOwner(std::wstring* sid, bool* administrator);
 std::wstring RegisteredServiceOwner();
-DWORD RunPawnIoRole(const std::wstring& directory);
-bool IsPawnIoInstalled();
 
 }  // namespace ce::setup

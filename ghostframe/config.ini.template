@@ -168,14 +168,14 @@ hdr_nominal_peak_nits=1000
 
 [NVENC]
 ; p1 is fastest; p7 spends the most time on quality.
-preset=p5
+preset=p6
 ; hq, ll, ull, or lossless.
 tuning=hq
 ; Per-frame multipass:
 ; auto - selects qres for CBR or when b_frames>0; otherwise it selects disabled.
 ; qres, fullres - manually choose between quarter and full res multipass.
 ; disabled - guarantees single-pass and the least encoder work.
-multipass=disabled
+multipass=qres
 ; HEVC/AV1 split encoding shares each frame across physical NVENC engines but
 ; still produces one stream.
 ; 0 disables it.
@@ -191,9 +191,9 @@ qp=23
 lookahead=off
 ; Spatial AQ spends more bits on detailed parts of each frame. OBS combines this
 ; and temporal_aq in its single "Adaptive Quantization" switch.
-spatial_aq=false
+spatial_aq=true
 ; Temporal AQ shifts bits between frames based on motion.
-temporal_aq=false
+temporal_aq=true
 ; Spatial AQ strength: 0 lets NVENC choose; 1-15 ranges from weak to aggressive.
 ; This has no effect while spatial_aq=false. For an OBS-like enabled setting,
 ; set both AQ switches to true and use aq_strength=8.
@@ -733,9 +733,9 @@ isolated_helpers=auto
 ; GhostFrame process priority: idle, below_normal, normal, above_normal, high,
 ; or realtime. Avoid realtime for normal use because it can make Windows less
 ; responsive.
-process_priority=high
+process_priority=above_normal
 ; GPU thread priority for GhostFrame's D3D11 devices, from -7 to 7. 0 is adaptive.
-gpu_priority=7
+gpu_priority=0
 ; auto, off, idle, below_normal, normal, above_normal, high, or realtime.
 ; high and realtime may require administrator rights.
 gpu_scheduling_priority=auto

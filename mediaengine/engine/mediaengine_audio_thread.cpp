@@ -265,6 +265,7 @@ void MediaEngine::ApplyAudioTimelineReset(uint64_t generation,  int64_t startQpc
             src.qpcAlignedWrittenSamples = 0;
             src.packetTimelineGapSamples = 0;
             src.packetTimelineOverlapSamples = 0;
+        src.packetTimelinePreservedSamples = 0;
             src.steadyPlacement = {};
             src.placementDrift = {};
             src.startupRebasedGapSamples = 0;

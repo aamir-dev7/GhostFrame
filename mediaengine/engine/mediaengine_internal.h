@@ -147,6 +147,7 @@ public:
         uint64_t qpcAlignedWrittenSamples = 0;
         uint64_t packetTimelineGapSamples = 0;
         uint64_t packetTimelineOverlapSamples = 0;
+    uint64_t packetTimelinePreservedSamples = 0;
         ce::audio::SteadyPlacementCorrectionStats steadyPlacement;
         ce::audio::PlacementDriftLane placementDrift;
         uint64_t startupRebasedGapSamples = 0;

@@ -429,20 +429,18 @@ EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bi
 
     const std::string rawQp = CanonicalizeEnumValue(config.qualityPreset);
     const std::string qp = (rawQp == "max") ? "original" : rawQp;
-    const int64_t effectiveFps = config.fps > 0 ? config.fps : 60;
-    const bool highRefreshRealtimeGuard = (qp == "original" && effectiveFps >= 90);
     if (kind.backend == EncoderBackend::kNVENC) {
         std::string resolvedPreset = config.preset;
         std::string resolvedTune = config.tuning;
         const std::string canonicalPreset = CanonicalizeEnumValue(resolvedPreset);
         if (qp == "original") {
-            // Single-pass p5 + tune=hq avoids CUDA/SM contention and 2-pass NVENC saturation against GPU-bound games.
-            if (resolvedPreset.empty() || canonicalPreset == "p1" || canonicalPreset == "p4" ||
-                canonicalPreset == "p6") {
-                if (canonicalPreset == "p6") {
-                    AddWarning(&plan, "NVENC preset=p6 stepped down to p5 for quality_preset=original realtime headroom");
-                }
-                resolvedPreset = "p5";
+            // quality_preset=original is the archival profile: the slowest NVENC
+            // preset it can sustain, with the quality tuning. Older builds forced
+            // p5 here to protect frame pacing, which silently traded away detail
+            // on exactly the captures users pick "Original" for.
+            if (resolvedPreset.empty() || canonicalPreset == "p1" || canonicalPreset == "p2" ||
+                canonicalPreset == "p4" || canonicalPreset == "p5") {
+                resolvedPreset = "p6";
             }
             if (resolvedTune.empty())
                 resolvedTune = "hq";
@@ -585,41 +583,33 @@ EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bi
             AddGeneratedOption(&plan, "surfaces", std::to_string(plan.nvencSurfaces));
         }
 
-        bool effectiveSpatialAq = config.spatialAq;
-        bool effectiveTemporalAq = config.temporalAq;
-        if (highRefreshRealtimeGuard && (effectiveSpatialAq || effectiveTemporalAq)) {
-            AddWarning(&plan,
-                       "Disabling NVENC spatial/temporal AQ at >=90fps under quality_preset=original to prevent "
-                       "CUDA/shader contention with GPU-bound games");
-            effectiveSpatialAq = false;
-            effectiveTemporalAq = false;
-        }
-        AddGeneratedOption(&plan, "spatial-aq", effectiveSpatialAq ? "1" : "0");
-        AddGeneratedOption(&plan, "temporal-aq", effectiveTemporalAq ? "1" : "0");
-        if (config.aqStrength < 0 || config.aqStrength > 15) {
-            AddError(&plan, "NVENC aq_strength must be between 0 and 15");
-        } else if (effectiveSpatialAq && config.aqStrength > 0) {
-            AddGeneratedOption(&plan, "aq-strength", std::to_string(config.aqStrength));
-        }
+    const bool qualityProfile = (qp == "original");
+    const bool effectiveSpatialAq = qualityProfile || config.spatialAq;
+    const bool effectiveTemporalAq = qualityProfile || config.temporalAq;
+    AddGeneratedOption(&plan, "spatial-aq", effectiveSpatialAq ? "1" : "0");
+    AddGeneratedOption(&plan, "temporal-aq", effectiveTemporalAq ? "1" : "0");
+    if (config.aqStrength < 0 || config.aqStrength > 15) {
+        AddError(&plan, "NVENC aq_strength must be between 0 and 15");
+    } else if (effectiveSpatialAq && config.aqStrength > 0) {
+        AddGeneratedOption(&plan, "aq-strength", std::to_string(config.aqStrength));
+    }
 
         const auto multipass = CanonicalizeNvencMultipass(config.multipass);
         if (!multipass.has_value()) {
             AddError(&plan, "Unsupported NVENC multipass value: " + config.multipass);
-        } else {
-            std::string effectiveMultipass = *multipass;
-            if (highRefreshRealtimeGuard && effectiveMultipass != "disabled" && effectiveMultipass != "auto") {
-                AddWarning(&plan,
-                           "Disabling NVENC multipass=" + effectiveMultipass +
-                               " at >=90fps under quality_preset=original to avoid 2-pass NVENC overload");
-                effectiveMultipass = "disabled";
-            } else if (effectiveMultipass == "auto") {
-                const std::string rateControl =
-                    CanonicalizeEnumValue(config.rateControl.empty() ? "vbr" : config.rateControl);
-                effectiveMultipass =
-                    (!highRefreshRealtimeGuard && (plan.maxBFrames > 0 || rateControl == "cbr")) ? "qres" : "disabled";
-            }
-            AddGeneratedOption(&plan, "multipass", effectiveMultipass);
+    } else {
+        std::string effectiveMultipass = *multipass;
+        if (qp == "original") {
+            // Two-pass quarter-resolution analysis is the quality setting OBS
+            // exposes on its slowest presets; NVENC schedules it in hardware.
+            effectiveMultipass = "qres";
+        } else if (effectiveMultipass == "auto") {
+            const std::string rateControl =
+                CanonicalizeEnumValue(config.rateControl.empty() ? "vbr" : config.rateControl);
+            effectiveMultipass = (plan.maxBFrames > 0 || rateControl == "cbr") ? "qres" : "disabled";
         }
+        AddGeneratedOption(&plan, "multipass", effectiveMultipass);
+    }
 
         const auto splitEncode = CanonicalizeNvencSplitEncode(config.splitEncode);
         if (!splitEncode.has_value()) {

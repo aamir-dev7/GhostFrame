@@ -18,7 +18,6 @@ enum ControlId {
     kIdOptAutostart,
     kIdOptService,
     kIdOptAdmin,
-    kIdOptPawnIo,
     kIdLaunch,
     kIdRemoveData,
     kIdBack,
@@ -62,7 +61,6 @@ struct Wizard {
     HWND optAutostart = nullptr;
     HWND optService = nullptr;
     HWND optAdmin = nullptr;
-    HWND optPawnIo = nullptr;
     HWND launch = nullptr;
     HWND removeData = nullptr;
     HWND back = nullptr;
@@ -76,7 +74,6 @@ struct Wizard {
     std::wstring directory;
     std::wstring directoryNote;
     bool directoryValid = true;
-    bool pawnIoPresent = false;
     uint32_t options = 0;
     // Option defaults follow the folder the user picks; they are recomputed on the
     // folder page until the user has touched an option themselves.

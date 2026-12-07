@@ -13,7 +13,6 @@ this folder lets you write another. Windows x64 only.
 | `lib/libghostframe_core.dll.a` | Import library for clang/MinGW linkers. |
 | `lib/ghostframe_core.lib` | Import library for MSVC `link.exe` / `lld-link`. |
 | `lib/ghostframe_core.def` | The export list (the same functions as `ghostframe.h`). |
-| `samples/headless/` | A complete headless client (`main.c` + `CMakeLists.txt`): start, record, finalize, shut down. |
 
 ## Getting started
 

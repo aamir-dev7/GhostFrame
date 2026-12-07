@@ -438,18 +438,26 @@ bool GhostFrameUi::CreateSideOverlayWindow() {
     overlayWebView_->Initialize(
         overlayHwnd_, GetSideOverlayHtml(), false,
         [this](const std::string& msg) { HandleWebCommand(msg); },
-        [this]() { SyncFromRuntime(); });
+        [this]() {
+ if (overlayWebView_ && IsOverlayVisible())
+ overlayWebView_->ExecuteScript(L"window.__gfSetOpen && window.__gfSetOpen(true);");
+ SyncFromRuntime();
+ });
     return true;
 }
 
 bool GhostFrameUi::Initialize(bool showOverlayInitially) {
     RegisterWindowClasses();
-    if (showOverlayInitially) {
-        CreateSideOverlayWindow();
-        if (overlayHwnd_)
-            ShowSideOverlay();
-        return overlayHwnd_ != nullptr;
-    }
+    // The drawer is built once, even when it starts hidden: WebView2 creation and
+    // the first paint cost hundreds of milliseconds, and paying that inside the
+    // first Alt+Z is exactly the "not instant" regression the overlay cannot
+    // afford. The hidden window is immediately suspended instead.
+    if (!CreateSideOverlayWindow())
+        return false;
+    if (showOverlayInitially)
+        ShowSideOverlay();
+    else
+        FinishHideSideOverlay();
     return true;
 }
 
@@ -473,7 +481,7 @@ void GhostFrameUi::ShowSideOverlay() {
     if (!overlayHwnd_ && !CreateSideOverlayWindow())
         return;
     KillTimer(overlayHwnd_, kHideAnimTimerId);
-    const bool wasClosing = animClosing_;
+    
     animClosing_ = false;
     overlayShownAtMs_ = GetTickCount64();
     outsideMouseWasDown_ =
@@ -500,7 +508,10 @@ void GhostFrameUi::ShowSideOverlay() {
     SetForegroundWindow(overlayHwnd_);
     SetTimer(overlayHwnd_, kStateRefreshTimerId, kStateRefreshMs, nullptr);
     SetTimer(overlayHwnd_, kOutsideClickTimerId, kOutsideClickPollMs, nullptr);
-    if (wasClosing && overlayWebView_)
+    // Reassert the open state on every show. A completed hide leaves the DOM in
+ // its anim-closed state; only driving it back here makes the second Alt+Z
+ // slide the drawer in instead of revealing an already transformed-out view.
+ if (overlayWebView_)
         overlayWebView_->ExecuteScript(L"window.__gfSetOpen && window.__gfSetOpen(true);");
     RefreshRecentRecordings();
     SyncFromRuntime();
@@ -521,7 +532,10 @@ void GhostFrameUi::FinishHideSideOverlay() {
         SetForegroundWindow(previousForeground_);
     }
     previousForeground_ = nullptr;
-    SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+    // Deliberately no SetProcessWorkingSetSize here. Trimming the working set
+    // evicts the suspended WebView2 document, so the next Alt+Z pages it back
+    // in and the drawer stops being instant. Suspension is the idle-memory
+    // control that does not fight the first paint.
 }
 
 void GhostFrameUi::HideSideOverlay() {
@@ -1118,7 +1132,7 @@ void GhostFrameUi::HandleWebCommand(const std::string& jsonUtf8) {
             const char* mfQualityVsSpeed;
         };
         static constexpr QualityProfile kProfiles[] = {
-            {"original", "p5", "hq", "disabled", "false", "false", "high_quality", "slow", "100"},
+            {"original", "p6", "hq", "qres", "true", "true", "high_quality", "slow", "100"},
             {"high", "p4", "hq", "disabled", "false", "false", "quality", "medium", "75"},
             {"balanced", "p2", "hq", "disabled", "false", "false", "balanced", "fast", "50"},
             {"fast", "p1", "ll", "disabled", "false", "false", "speed", "veryfast", "0"},

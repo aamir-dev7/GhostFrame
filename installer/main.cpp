@@ -40,7 +40,7 @@ std::wstring Usage() {
            L"  --autostart, --no-autostart  Start when signing in.\n"
            L"  --service, --no-service    Elevation service.\n"
            L"  --admin, --no-admin        Always run as administrator.\n"
-           L"  --pawnio, --no-pawnio      PawnIO driver.\n"
+
            L"  --launch, --no-launch      Start GhostFrame afterwards.\n"
            L"  --uninstall                Remove an existing installation.\n"
            L"  --remove-data              With --uninstall: also delete config.ini and logs.\n"

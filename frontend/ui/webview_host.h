@@ -5,7 +5,9 @@
 #include <wrl/event.h>
 #include <WebView2.h>
 
+#include <atomic>
 #include <functional>
+#include <memory>
 #include <string>
 
 namespace ce::ui {
@@ -32,10 +34,18 @@ public:
     }
 
 private:
-    HWND hwnd_ = nullptr;
+    struct SuspendState {
+ std::atomic<bool> visible{false};
+ std::atomic<bool> alive{true};
+ std::atomic<bool> inFlight{false};
+ std::atomic<bool> suspended{false};
+ };
+
+ HWND hwnd_ = nullptr;
     bool transparent_ = false;
     bool ready_ = false;
     bool initializing_ = false;
+ std::shared_ptr<SuspendState> suspendState_;
     std::wstring html_;
     std::string pendingJson_;
     MessageCallback onMessage_;

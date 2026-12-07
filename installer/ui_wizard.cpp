@@ -93,12 +93,10 @@ bool IsOptionId(int id) {
     return false;
 }
 
-// Reflects `wizard.options` in the option checkboxes (the driver row stays as it is
-// when the driver is already installed).
+// Reflects `wizard.options` in the option checkboxes.
 void ApplyOptionChecks(Wizard& wizard) {
     for (const OptionRow& row : kOptionRows) {
         HWND control = wizard.*row.control;
-        if (control && !(row.bit == kOptPawnIo && wizard.pawnIoPresent))
             SetChecked(control, (wizard.options & row.bit) != 0);
     }
 }
@@ -276,7 +274,6 @@ void GoNext(Wizard& wizard) {
             // A different folder may hold (or not hold) an installation: what is on offer
             // follows that folder, unless the user already made their own choices.
             wizard.existing = ReadExistingInstall(wizard.directory);
-            wizard.pawnIoPresent = wizard.existing.state.pawnIoInstalled;
             if (!wizard.optionsTouched) {
                 wizard.options = (DefaultOptions(wizard.existing.state) | wizard.overrideOn) & ~wizard.overrideOff;
                 ApplyOptionChecks(wizard);
@@ -610,7 +607,6 @@ int RunSetupWizard(HINSTANCE instance, PayloadReader* payload, const CommandLine
     wizard.defaultsDirectory = wizard.directory;
     wizard.overrideOn = command.optionsOn;
     wizard.overrideOff = command.optionsOff;
-    wizard.pawnIoPresent = wizard.existing.state.pawnIoInstalled;
     wizard.options = ApplyOverrides(DefaultOptions(wizard.existing.state), command);
     wizard.filesOnly = command.filesOnly;
     wizard.closeTimeoutSeconds = command.closeTimeoutSeconds;

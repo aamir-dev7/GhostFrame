@@ -26,14 +26,15 @@ enum Option : uint32_t {
     kOptService = 1u << 2,
     kOptAutostart = 1u << 3,
     kOptElevated = 1u << 4,
-    kOptPawnIo = 1u << 5,
+    // Bit 5 is retired. Keep the following bits where they are so a stale
+ // command line cannot silently change meaning.
     kOptLaunch = 1u << 6,
     kOptRemoveData = 1u << 7,  // uninstall only: also delete config.ini and logs
 };
 
-// Offered on a first installation. Autostart, the elevation service and the
-// driver are what make a resident capture tool useful out of the box; every one
-// of them can be unchecked on the options page.
+// Offered on a first installation. Autostart and the elevation service are what
+// make a resident capture tool useful out of the box; every one of them can be
+// unchecked on the options page.
 inline constexpr uint32_t kFreshDefaults =
     kOptDesktopShortcut | kOptStartMenuShortcut | kOptService | kOptAutostart | kOptLaunch;
 
@@ -45,7 +46,7 @@ struct ExistingState {
     bool elevated = false;
     bool desktopShortcut = false;
     bool startMenuShortcut = false;
-    bool pawnIoInstalled = false;
+
 };
 
 // An update never silently flips a choice the user made earlier: every stored
@@ -137,7 +138,7 @@ inline CommandLine ParseCommandLine(const std::vector<std::wstring>& arguments) 
     };
     static constexpr Toggle kToggles[] = {
         {L"desktop", kOptDesktopShortcut}, {L"start-menu", kOptStartMenuShortcut}, {L"service", kOptService},
-        {L"autostart", kOptAutostart},     {L"admin", kOptElevated},               {L"pawnio", kOptPawnIo},
+        {L"autostart", kOptAutostart},     {L"admin", kOptElevated},
         {L"launch", kOptLaunch},
     };
     CommandLine result;
@@ -496,4 +497,4 @@ inline bool ShortcutTargetsInstallation(std::wstring_view target, std::wstring_v
                         NormalizeDirectory(installDirectory));
 }
 
-}  // namespace ce::setup
+}  // namespace ce::setup\r\n

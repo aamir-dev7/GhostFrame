@@ -9,7 +9,7 @@
 [![Language](https://img.shields.io/badge/C%2B%2B-20%20%7C%20DirectX%20%7C%20Vulkan-1e2433?style=for-the-badge)](CMakeLists.txt)
 [![Hardware](https://img.shields.io/badge/GPU-NVENC%20%C2%B7%20AMF%20%C2%B7%20QuickSync-1e2433?style=for-the-badge)](#hardware--cross-pc-compatibility)
 
-**Native C++20 GPU capture and recording engine for Windows — built for high-FPS gameplay fidelity, near-zero frame-time impact, lossless multi-track audio, and an instant hardware-excluded `Alt+Z` overlay.**
+**Native C++20 GPU capture and recording engine for Windows — built for high-FPS gameplay fidelity, near-zero frame-time impact, lossless multi-track audio, and a hardware-excluded `Alt+Z` side drawer that is created hidden at startup.**
 
 [Interface](#interface--installer) · [Installation](#plug-and-play-installation) · [Architecture](#architecture-highlights) · [Comparison](#technical-comparison) · [Shortcuts](#default-hotkeys) · [Build Guide](#building-from-source) · [License](#license--attribution)
 
@@ -63,7 +63,7 @@
 | **Crash-Safe 1s MKV Cluster Recovery** | **Yes (Default)** | Remux / Fragmented opt-in | No | Limited | No |
 | **Zero-Disk RAM Instant Replay** | **Yes** (`Alt+F10`, 512 MB cap) | Replay Buffer (opt-in) | Temp disk cache writes | No | Temp capture |
 | **Process-Isolated Media Worker** | **Yes** (crash-isolated) | Single-process | Driver service | Single-process | System host |
-| **Plug-and-Play Autostart + Service** | **Native Installer** (UAC-free sensors) | Manual / Portable | Heavy telemetry suite | Service | OS built-in |
+| **Plug-and-Play Autostart + Service** | **Native Installer** (elevated service) | Manual / Portable | Heavy telemetry suite | Service | OS built-in |
 | **HDR 10-bit PQ + Simultaneous SDR Tonemap** | **Yes** (Video + Dual AVIF/PNG) | Complex config | Basic HDR | Limited | Basic SDR/HDR |
 | **High-FPS `Original` Bitrate Scaling** | **Auto-scaled up to 240+ FPS** | Manual bitrate | Capped presets | Manual | Fixed low cap |
 | **Per-Game Auto Profile & Active Switch** | **Yes** (Live process detection) | Manual scenes | Game-only | Window/Game toggle | Active window only |
@@ -74,9 +74,9 @@
 
 ## Plug-and-Play Installation
 
-1. Download the latest **`GhostFrame-Setup.exe`** from [Releases](https://github.com/aamir-dev7/GhostFrame/releases).
-2. Run setup — it installs into `C:\Program Files\GhostFrame` with locked hook DLL permissions, registers **GhostFrame Elevation Service** for UAC-free hardware telemetry, sets up **silent logon autostart**, and keeps **`Alt+Z`** ready immediately after boot.
-3. Prefer manual execution? Portable builds run directly too (non-Admin dev folders automatically fall back to WGC capture without requiring driver changes).
+1. Download the latest **`GhostFrameSetup.exe`** from [Releases](https://github.com/aamir-dev7/GhostFrame/releases).
+2. Run setup — it installs into `C:\Program Files\GhostFrame` with locked hook DLL permissions, registers the **GhostFrame Elevation Service** for helper isolation and elevated capture support, and sets up **silent logon autostart**. The `Alt+Z` drawer window and its WebView2 document are created hidden during controller startup, so the first open only resumes and positions an existing surface instead of paying cold WebView creation cost.
+3. Prefer manual execution? The portable ZIP runs directly from any writable folder. Non-admin runs fall back to WGC desktop capture and do not install the elevation service.
 
 ---
 
@@ -95,11 +95,20 @@
 
 ## Hardware & Cross-PC Compatibility
 
-- **NVIDIA (GTX 10 / RTX 20 / 30 / 40 / 50)**: Native **AV1 / HEVC / H.264 NVENC** with `>=90 FPS` anti-contention guard.
+- **NVIDIA (GTX 10 / RTX 20 / 30 / 40 / 50)**: Native **AV1 / HEVC / H.264 NVENC**. The `Original` preset is quality-first at every refresh rate: `p6`, multipass `qres`, spatial AQ, and temporal AQ stay enabled. There is no hidden high-refresh downgrade.
 - **AMD Radeon (RX 5000 / 6000 / 7000+)**: Native **AV1 / HEVC / H.264 AMF** with automatic 10-bit rate-control safety coercion (`vbr_peak`).
 - **Intel Arc & Iris Xe / UHD**: Native **Quick Sync (`_qsv`)** via oneVPL direct D3D11 surface mapping with thermal/power headroom presets.
 - **Optimus / Hybrid Laptops & Low-End Systems**: Automatic cross-adapter WGC handoff when display and render GPUs differ, plus **Software H.264 Media Foundation** fallback if no hardware encoder exists.
-- **Requirements**: Windows 10 (build 1903+ / 2004+ recommended for capture exclusion) or Windows 11 (x64), Edge WebView2 Runtime, VC++ 2015–2022 Redistributable (pre-checked automatically by Setup).
+- **Requirements**: Windows 10 (2004+ recommended for `WDA_EXCLUDEFROMCAPTURE`) or Windows 11 (x64), Edge WebView2 Runtime, and the VC++ 2015–2022 Redistributable. Setup checks for both at install time.
+
+---
+
+### Known Limitations
+
+- CPU temperature, package power, and per-core clock sensors require a kernel driver that GhostFrame does not ship. The sensors helper reports GPU telemetry through NVML and reports unavailable CPU sensors explicitly instead of inventing values.
+- Hardware capture is vendor-specific: NVENC on NVIDIA, AMF on AMD, and Quick Sync on Intel. The Microsoft Media Foundation H.264 encoder remains the software fallback.
+- `Original` mode follows the display refresh rate and is the heaviest quality profile. Sustained 4K high-refresh recording still depends on the GPU and the selected codec; verify your own workload before relying on a fixed duration.
+- The application is not Authenticode-signed. Verify the SHA-256 published with each release before running it.
 
 ---
 

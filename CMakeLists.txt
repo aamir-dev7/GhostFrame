@@ -55,6 +55,12 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         "LINKER:/HIGHENTROPYVA"
         "LINKER:/NXCOMPAT"
     )
+
+# Control Flow Guard: instrument every function and emit the load-config
+# table lld-link uses to validate indirect calls. /FIXED:NO keeps the image
+# relocatable so ASLR stays effective even when a target sets /FIXED.
+add_compile_options(-Xclang -cfguard)
+add_link_options("LINKER:/guard:cf" "LINKER:/FIXED:NO" "SHELL:-Xlinker /SECTION:.reloc,DR" "LINKER:/INCREMENTAL:NO")
 endif()
 
 include_directories(

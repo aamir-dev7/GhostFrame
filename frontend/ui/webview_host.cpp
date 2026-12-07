@@ -52,6 +52,8 @@ std::wstring Utf8ToWide(const std::string& utf8) {
 }
 
 WebViewHost::~WebViewHost() {
+ if (suspendState_)
+ suspendState_->alive = false;
     if (controller_) {
         controller_->Close();
         controller_.Reset();
@@ -191,6 +193,9 @@ void WebViewHost::Resize(int width, int height) {
 }
 
 void WebViewHost::SetVisible(bool visible) {
+    if (!suspendState_)
+        suspendState_ = std::make_shared<SuspendState>();
+    suspendState_->visible = visible;
     if (!controller_)
         return;
 
@@ -199,16 +204,37 @@ void WebViewHost::SetVisible(bool visible) {
         (void)webview_.As(&web3);
 
     if (visible) {
-        if (web3)
+        if (web3) {
+            suspendState_->suspended = false;
             web3->Resume();
-        controller_->put_IsVisible(TRUE);
-    } else {
-        controller_->put_IsVisible(FALSE);
-        if (web3 && ready_) {
-            web3->TrySuspend(
-                Callback<ICoreWebView2TrySuspendCompletedHandler>([](HRESULT, BOOL) -> HRESULT { return S_OK; }).Get());
         }
+        controller_->put_IsVisible(TRUE);
+        return;
     }
+
+    controller_->put_IsVisible(FALSE);
+    if (!web3 || !ready_ || suspendState_->suspended || suspendState_->inFlight)
+        return;
+
+    suspendState_->inFlight = true;
+    const std::shared_ptr<SuspendState> state = suspendState_;
+    const HRESULT started = web3->TrySuspend(
+        Callback<ICoreWebView2TrySuspendCompletedHandler>(
+            [state, web3](HRESULT result, BOOL succeeded) -> HRESULT {
+                state->inFlight = false;
+                state->suspended = SUCCEEDED(result) && succeeded != FALSE;
+                // A show that raced this asynchronous suspension has to win:
+                // otherwise the next Alt+Z paints an overlay whose document is
+                // still parked and the drawer stays blank.
+                if (state->alive && state->visible && state->suspended) {
+                    state->suspended = false;
+                    web3->Resume();
+                }
+                return S_OK;
+            })
+            .Get());
+    if (FAILED(started))
+        suspendState_->inFlight = false;
 }
 
 void WebViewHost::PostJson(const std::string& jsonUtf8) {

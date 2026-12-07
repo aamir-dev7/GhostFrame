@@ -157,12 +157,21 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                                     static_cast<int64_t>(src.qpcAlignedWrittenSamples);
                                 src.qpcAlignedWrittenSamples = static_cast<uint64_t>(encodedCursorSamples);
                                 writeCursorPinnedToExport = true;
+                                // The export cursor already runs past the live edge. Carry the
+                                // source timeline along with the pin instead of letting the
+                                // whole packet fall into the overlap cut: the old 1.5 s
+                                // starvation re-anchor could only resume playback, never give
+                                // this captured audio back.
+                                src.timelineResyncOffsetSamples += cursorAdvance;
+                                packetStartSamples += cursorAdvance;
+                                src.packetTimelinePreservedSamples += static_cast<uint64_t>(cursorAdvance);
                                 if (cursorAdvance >= targetFmt.sampleRate / 200) {
                                     const uint64_t nowTick = GetTickCount64();
                                     if (nowTick - src.lastPacketTimelineAdjustWarnTick >= 1000) {
                                         DLL_Log(
                                             "[AudioLoop] Late source cursor advance src=%d advanced=%lld "
-                                            "samples encodedCursor=%lld before packet stitching",
+                                            "samples encodedCursor=%lld before packet stitching; the packet is "
+                                "preserved at the live edge",
                                             (int)srcIdx, (long long)cursorAdvance,
                                             (long long)encodedCursorSamples);
                                         src.lastPacketTimelineAdjustWarnTick = nowTick;
