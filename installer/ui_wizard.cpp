@@ -26,7 +26,7 @@ struct OptionRow {
 const OptionRow kOptionRows[] = {
     {kIdOptDesktop, kOptDesktopShortcut, &Wizard::optDesktop, L"Create a desktop shortcut"},
     {kIdOptStartMenu, kOptStartMenuShortcut, &Wizard::optStartMenu, L"Create a Start menu shortcut"},
-    {kIdOptAutostart, kOptAutostart, &Wizard::optAutostart, L"Start GhostFrame with Windows (Alt+Z ready)"},
+    {kIdOptAutostart, kOptAutostart, &Wizard::optAutostart, L"Start GhostFrame with Windows (required)"},
     {kIdOptService, kOptService, &Wizard::optService, L"Install background service (no UAC prompt)"},
     {kIdOptAdmin, kOptElevated, &Wizard::optAdmin, L"Always run GhostFrame as administrator"},
 };
@@ -97,7 +97,10 @@ bool IsOptionId(int id) {
 void ApplyOptionChecks(Wizard& wizard) {
     for (const OptionRow& row : kOptionRows) {
         HWND control = wizard.*row.control;
-            SetChecked(control, (wizard.options & row.bit) != 0);
+        const bool required = row.bit == kOptAutostart;
+        SetChecked(control, required || (wizard.options & row.bit) != 0);
+        if (required)
+            EnableWindow(control, FALSE);
     }
 }
 
@@ -288,6 +291,7 @@ void GoNext(Wizard& wizard) {
             if (Checked(wizard.*row.control))
                 options |= row.bit;
         }
+        options |= kOptAutostart;
         wizard.options = options;
         StartWork(wizard);
         return;

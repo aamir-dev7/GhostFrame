@@ -176,13 +176,17 @@ void RegisterInstallation(const InstallRequest& request, const std::wstring& dir
 
 InstallResult RunInstall(PayloadReader& payload, const InstallRequest& request, const ProgressFn& progress) {
     InstallResult result;
+    InstallRequest effectiveRequest = request;
+    // Setup.exe installs always register GhostFrame for the signed-in user's
+    // next logon, including updates and silent deployments.
+    effectiveRequest.options |= kOptAutostart;
     const auto report = [&](int percent, const std::wstring& status) {
         Log("[%d%%] %s", percent, Narrow(status).c_str());
         if (progress)
             progress(percent, status);
     };
     const std::wstring directory = NormalizeDirectory(request.directory);
-    Log("install: %s version %s, options 0x%x", Narrow(directory).c_str(), kVersionUtf8, request.options);
+    Log("install: %s version %s, options 0x%x", Narrow(directory).c_str(), kVersionUtf8, effectiveRequest.options);
 
     // 1. Preflight ----------------------------------------------------------
     report(1, L"Checking the installation folder...");
@@ -391,7 +395,7 @@ InstallResult RunInstall(PayloadReader& payload, const InstallRequest& request, 
 
     // 8. Registration (warnings only) ----------------------------------------
     if (!request.filesOnly)
-        RegisterInstallation(request, directory, previousDirectory, totalBytes, result, progress);
+        RegisterInstallation(effectiveRequest, directory, previousDirectory, totalBytes, result, progress);
 
     // A moved installation: the old folder's files go, its data stays.
     if (!previousDirectory.empty()) {

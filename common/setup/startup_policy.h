@@ -167,7 +167,7 @@ inline std::optional<Registration> PlainAutostartChange(AutostartState current, 
 }
 
 inline constexpr wchar_t kApplicationAutostartName[] = L"GhostFrame";
-inline constexpr wchar_t kApplicationAutostartArguments[] = L"--autostart";
+inline constexpr wchar_t kApplicationAutostartArguments[] = L"--autostart --minimized";
 
 struct AutostartTarget {
     std::wstring executable;

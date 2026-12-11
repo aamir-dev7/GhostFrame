@@ -75,7 +75,7 @@
 ## Plug-and-Play Installation
 
 1. Download the latest **`GhostFrameSetup.exe`** from [Releases](https://github.com/aamir-dev7/GhostFrame/releases).
-2. Run setup — it installs into `C:\Program Files\GhostFrame` with locked hook DLL permissions, registers the **GhostFrame Elevation Service** for helper isolation and elevated capture support, and sets up **silent logon autostart**. The `Alt+Z` drawer window and its WebView2 document are created hidden during controller startup, so the first open only resumes and positions an existing surface instead of paying cold WebView creation cost.
+2. Run setup — it installs into `C:\Program Files\GhostFrame` with locked hook DLL permissions, registers the **GhostFrame Elevation Service** for helper isolation and elevated capture support, and requires **minimized logon autostart**. GhostFrame starts in the tray without opening the overlay; the `Alt+Z` drawer window and its WebView2 document are created hidden during controller startup, so the first open only resumes and positions an existing surface instead of paying cold WebView creation cost.
 3. Prefer manual execution? The portable ZIP runs directly from any writable folder. Non-admin runs fall back to WGC desktop capture and do not install the elevation service.
 
 ---
