@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """GhostFrame modern CMake + Ninja + Clang-MSVC build runner."""
+import argparse
 import ctypes
 import glob
 import os
@@ -178,8 +179,33 @@ def generate_precompiled_shaders() -> None:
         print(f"Generated {len(compiled)} precompiled HLSL shaders -> {header}")
 
 
-def main() -> int:
-    build_type = sys.argv[1] if len(sys.argv) > 1 else "Release"
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Configure and build GhostFrame with CMake/Ninja.")
+    parser.add_argument(
+        "build_type",
+        nargs="?",
+        default="Release",
+        choices=("Debug", "Release", "RelWithDebInfo", "MinSizeRel"),
+        help="CMake build configuration (default: Release)",
+    )
+    parser.add_argument(
+        "--target",
+        action="append",
+        dest="targets",
+        metavar="NAME",
+        help="build only this CMake target; may be repeated (default: all targets)",
+    )
+    parser.add_argument(
+        "-j", "--jobs",
+        type=int,
+        default=os.cpu_count() or 8,
+        metavar="N",
+        help="maximum parallel build jobs (default: CPU count)",
+    )
+    args = parser.parse_args(argv)
+    if args.jobs < 1:
+        parser.error("--jobs must be at least 1")
+
     generate_precompiled_shaders()
     env = load_vcvars_env()
     cc, cxx = find_clang_tools()
@@ -190,7 +216,7 @@ def main() -> int:
             "-S", ROOT,
             "-B", BUILD_DIR,
             "-G", "Ninja",
-            f"-DCMAKE_BUILD_TYPE={build_type}",
+            f"-DCMAKE_BUILD_TYPE={args.build_type}",
             f"-DCMAKE_C_COMPILER={cc}",
             f"-DCMAKE_CXX_COMPILER={cxx}",
             "-DCMAKE_RC_COMPILER=rc",
@@ -200,11 +226,10 @@ def main() -> int:
     )
     if cfg.returncode != 0:
         return cfg.returncode
-    bld = subprocess.run(
-        ["cmake", "--build", BUILD_DIR, "-j", str(os.cpu_count() or 8)],
-        cwd=ROOT,
-        env=env,
-    )
+    build_cmd = ["cmake", "--build", BUILD_DIR, "--parallel", str(args.jobs)]
+    if args.targets:
+        build_cmd.extend(["--target", *args.targets])
+    bld = subprocess.run(build_cmd, cwd=ROOT, env=env)
     return bld.returncode
 
 

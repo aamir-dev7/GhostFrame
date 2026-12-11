@@ -440,8 +440,15 @@ int Run(HINSTANCE instance) {
         PayloadReader payload;
         const PayloadStatus status = payload.Open(ModulePath());
         if (status != PayloadStatus::Ok) {
-            const std::wstring message = L"This setup file does not contain the GhostFrame files (" +
-                                         Widen(PayloadStatusText(status)) + L"). Download it again.";
+            std::wstring message = L"This setup file does not contain the GhostFrame files (" +
+                                   Widen(PayloadStatusText(status)) + L").";
+            if (status == PayloadStatus::BadMagic) {
+                // A bare setup stub has no appended payload; the shipped GhostFrameSetup.exe carries it.
+                message += L"\r\n\r\nYou ran the setup stub on its own. Run the full "
+                           L"GhostFrameSetup.exe (about 32 MB), not ghostframe_setup_stub.exe.";
+            } else {
+                message += L" Download it again.";
+            }
             Log("payload: %s", PayloadStatusText(status));
             if (!active.silent)
                 ShowMessage(nullptr, message, kProductName, true);

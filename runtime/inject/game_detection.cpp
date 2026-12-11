@@ -22,8 +22,6 @@
 namespace ce::runtime {
 namespace {
 
-constexpr DWORD kDwmCloakedAttr = 14;  // DWMWA_CLOAKED
-
 std::string AsciiLower(std::string_view text) {
     std::string out(text);
     for (char& ch : out)
@@ -61,12 +59,20 @@ bool IsExcludedSystemPath(std::string_view imagePath) {
     return false;
 }
 
+bool IsKnownNonGameApplication(std::string_view exeName, std::string_view imagePath) {
+    const std::string lowerExe = AsciiLower(exeName);
+    return lowerExe == "freebuff.exe" || lowerExe == "freebuf.exe" ||
+           ContainsAsciiInsensitive(imagePath, "codebufffreebuff-desktop");
+}
+
 bool IsExcludedNonGameProcess(std::string_view exeName) {
     static constexpr std::string_view kExcluded[] = {
         "ghostframe.exe",
         "ghostframe_elevation_service.exe",
         "ghostframe_setup_stub.exe",
         "ghostframe_uninstall.exe",
+        "freebuff.exe",
+        "freebuf.exe",
         "explorer.exe",
         "dwm.exe",
         "csrss.exe",
@@ -243,6 +249,8 @@ ModuleProbeResult ProbeProcessModules(DWORD pid) {
         } else if (name == "xinput1_3.dll" || name == "xinput1_4.dll" || name == "xinput9_1_0.dll" ||
                    name == "dinput8.dll" || name == "steam_api64.dll" || name == "steam_api.dll" ||
                    name == "eossdk-win64-shipping.dll" || name == "unityplayer.dll" ||
+                   name == "gameassembly.dll" || name == "unrealengine.dll" || name == "ue4.dll" ||
+                   name == "ue5.dll" ||
                    name == "nvngx_dlss.dll" || name == "sl.interposer.dll" ||
                    name == "bink2w64.dll" || name == "gameoverlayrenderer64.dll" ||
                    name == "gameoverlayrenderer.dll" ||
@@ -294,21 +302,6 @@ bool IsWindowFullscreenLike(HWND hwnd, const RECT& rect) {
            rect.right >= mi.rcMonitor.right - 2 && rect.bottom >= mi.rcMonitor.bottom - 2;
 }
 
-bool IsWindowCloakedDwm(HWND hwnd) {
-    using DwmGetWindowAttributeFn = HRESULT(WINAPI*)(HWND, DWORD, PVOID, DWORD);
-    static const DwmGetWindowAttributeFn fn = []() -> DwmGetWindowAttributeFn {
-        HMODULE mod = GetModuleHandleW(L"dwmapi.dll");
-        if (!mod)
-            mod = LoadLibraryW(L"dwmapi.dll");
-        return mod ? reinterpret_cast<DwmGetWindowAttributeFn>(GetProcAddress(mod, "DwmGetWindowAttribute"))
-                   : nullptr;
-    }();
-    if (!fn)
-        return false;
-    DWORD cloaked = 0;
-    return SUCCEEDED(fn(hwnd, kDwmCloakedAttr, &cloaked, sizeof(cloaked))) && cloaked != 0;
-}
-
 BOOL CALLBACK EnumGameWindowsProc(HWND hwnd, LPARAM lParam) {
     auto* candidates = reinterpret_cast<std::unordered_map<DWORD, WindowCandidate>*>(lParam);
     if (!IsWindowVisible(hwnd))
@@ -316,12 +309,18 @@ BOOL CALLBACK EnumGameWindowsProc(HWND hwnd, LPARAM lParam) {
     if (GetWindow(hwnd, GW_OWNER) != nullptr)
         return TRUE;
 
-    if (IsWindowCloakedDwm(hwnd))
-        return TRUE;
-
     RECT rect{};
     if (!GetWindowRect(hwnd, &rect))
         return TRUE;
+    if (IsIconic(hwnd)) {
+        WINDOWPLACEMENT placement{};
+        placement.length = sizeof(placement);
+        if (GetWindowPlacement(hwnd, &placement) &&
+            (placement.rcNormalPosition.right > placement.rcNormalPosition.left) &&
+            (placement.rcNormalPosition.bottom > placement.rcNormalPosition.top)) {
+            rect = placement.rcNormalPosition;
+        }
+    }
     const LONG width = rect.right - rect.left;
     const LONG height = rect.bottom - rect.top;
     if (width < 320 || height < 200)
@@ -391,6 +390,16 @@ std::string ResolveCaptureModeLabel(const AppConfig& config, const ProcessTarget
     return "wgc";
 }
 
+bool IsLikelyShippedGameExecutable(std::string_view imageName) {
+    const std::string lower = AsciiLower(imageName);
+    static constexpr std::string_view kShippingSuffixes[] = {
+        "-win64-shipping.exe", "-windows-shipping.exe", "-win64-test.exe", "-shipping.exe"};
+    return std::any_of(std::begin(kShippingSuffixes), std::end(kShippingSuffixes),
+                       [&](std::string_view suffix) { return lower.size() > suffix.size() &&
+                                                               lower.compare(lower.size() - suffix.size(), suffix.size(),
+                                                                             suffix) == 0; });
+}
+
 std::string ExeLeafName(std::string_view pattern) {
     const size_t slash = pattern.find_last_of("\\/");
     return std::string(slash == std::string_view::npos ? pattern : pattern.substr(slash + 1));
@@ -403,6 +412,10 @@ std::vector<ce_game_info_t> QueryDetectedAndConfiguredGames(const AppConfig& con
     EnumWindows(EnumGameWindowsProc, reinterpret_cast<LPARAM>(&windowsByPid));
 
     const LiveCaptureTelemetry telemetry = ReadLiveCaptureTelemetry();
+    if (telemetry.targetGamePid != 0 && windowsByPid.find(telemetry.targetGamePid) == windowsByPid.end()) {
+        windowsByPid.emplace(telemetry.targetGamePid,
+                             WindowCandidate{telemetry.targetGamePid, nullptr, {}, false, 0});
+    }
     std::vector<ce_game_info_t> results;
     std::unordered_map<std::string, size_t> indexByExeLower;
 
@@ -412,6 +425,9 @@ std::vector<ce_game_info_t> QueryDetectedAndConfiguredGames(const AppConfig& con
             continue;
 
         const ProcessTargetIdentity identity{identityResult.imageName, identityResult.imagePath};
+        const bool selectedTargetPid = pid == telemetry.targetGamePid &&
+                                       (telemetry.targetGameExe.empty() ||
+                                        AsciiLower(identityResult.imageName) == AsciiLower(telemetry.targetGameExe));
         const bool isManual = MatchesEntryList(config.manualWhitelist, identity);
         const ApplicationProfile* profile =
             FindApplicationProfileForProcessIdentity(config.applicationProfiles, identity);
@@ -419,25 +435,24 @@ std::vector<ce_game_info_t> QueryDetectedAndConfiguredGames(const AppConfig& con
         const bool isWhitelisted =
             isManual || isProfile || MatchesEntryList(config.gameWhitelist, identity) ||
             MatchesEntryList(config.overlayWhitelist, identity);
-        const bool isTelemetryTarget = (pid == telemetry.hookedPid) || (pid == telemetry.screenGrabPid);
-
-        const bool excluded = !isWhitelisted && !isTelemetryTarget &&
-                              (IsExcludedNonGameProcess(identityResult.imageName) ||
-                               IsExcludedSystemPath(identityResult.imagePath));
-        if (excluded)
+        const bool shippedGameName = IsLikelyShippedGameExecutable(identityResult.imageName);
+        const bool knownNonGameApplication =
+            IsKnownNonGameApplication(identityResult.imageName, identityResult.imagePath);
+        const bool excluded = IsExcludedNonGameProcess(identityResult.imageName) ||
+                              IsExcludedSystemPath(identityResult.imagePath);
+        if (knownNonGameApplication || (excluded && !isWhitelisted))
             continue;
 
         const ModuleProbeResult probe = ProbeProcessModules(pid);
-        if (!isWhitelisted && !isTelemetryTarget) {
+        if (!isWhitelisted) {
+            // A graphics API and a large window are common in desktop apps; require
+            // game/runtime evidence unless the process presents a true fullscreen 3D window.
             if (probe.hasCefOrXaml && !probe.hasHookDll)
                 continue;
-            const bool strongOrApi = probe.hasHookDll || probe.hasStrongGameSignal ||
-                                     (probe.has3dApi && (win.fullscreen || probe.graphicsApi == "DX12" ||
-                                                         probe.graphicsApi == "Vulkan" ||
-                                                         probe.graphicsApi == "OpenGL" ||
-                                                         probe.graphicsApi == "DX9")) ||
-                                     (probe.accessDenied && win.fullscreen);
-            if (!strongOrApi)
+            const bool recognizedGame = probe.hasHookDll || probe.hasStrongGameSignal || shippedGameName;
+            const bool fullscreen3d = probe.has3dApi && win.fullscreen;
+            const bool inaccessibleFullscreen = probe.accessDenied && win.fullscreen;
+            if (!recognizedGame && !fullscreen3d && !inaccessibleFullscreen)
                 continue;
         }
 
@@ -461,7 +476,7 @@ std::vector<ce_game_info_t> QueryDetectedAndConfiguredGames(const AppConfig& con
         if (gameModeActive) {
             const std::string selectedExe =
                 !telemetry.targetGameExe.empty() ? telemetry.targetGameExe : config.captureTargetProcess;
-            const bool pidMatches = (telemetry.targetGamePid != 0 && pid == telemetry.targetGamePid);
+            const bool pidMatches = selectedTargetPid;
             const bool exeMatches =
                 (!selectedExe.empty() && AsciiLower(identityResult.imageName) == AsciiLower(selectedExe));
             if (pidMatches || (telemetry.targetGamePid == 0 && exeMatches)) {

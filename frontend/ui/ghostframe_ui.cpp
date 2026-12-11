@@ -501,11 +501,10 @@ void GhostFrameUi::ShowSideOverlay() {
         const int h = static_cast<int>(r.bottom - r.top);
         const int x = static_cast<int>(r.left);
         const int y = static_cast<int>(r.top);
-        SetWindowPos(overlayHwnd_, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW);
+        SetWindowPos(overlayHwnd_, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW | SWP_NOACTIVATE);
     } else {
-        ShowWindow(overlayHwnd_, SW_SHOW);
+        ShowWindow(overlayHwnd_, SW_SHOWNOACTIVATE);
     }
-    SetForegroundWindow(overlayHwnd_);
     SetTimer(overlayHwnd_, kStateRefreshTimerId, kStateRefreshMs, nullptr);
     SetTimer(overlayHwnd_, kOutsideClickTimerId, kOutsideClickPollMs, nullptr);
     // Reassert the open state on every show. A completed hide leaves the DOM in
@@ -528,7 +527,8 @@ void GhostFrameUi::FinishHideSideOverlay() {
     if (overlayWebView_)
         overlayWebView_->SetVisible(false);
     ShowWindow(overlayHwnd_, SW_HIDE);
-    if (previousForeground_ && IsWindow(previousForeground_) && previousForeground_ != overlayHwnd_) {
+    if (GetForegroundWindow() == overlayHwnd_ && previousForeground_ && IsWindow(previousForeground_) &&
+        previousForeground_ != overlayHwnd_) {
         SetForegroundWindow(previousForeground_);
     }
     previousForeground_ = nullptr;

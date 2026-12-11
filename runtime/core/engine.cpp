@@ -938,8 +938,13 @@ void Engine::SyncGameModeTarget(bool persistAutoPick, std::optional<AppConfig>& 
                         break;
                     }
                 }
-                if (!matched && selectedTargetExe_.empty() && !configuredExe.empty())
-                    selectedTargetExe_ = configuredExe;
+                if (!matched) {
+                    selectedTargetPid_ = 0;
+                    selectedTargetExe_.clear();
+                    currentAlive = false;
+                }
+                if (!matched && runningGames.size() == 1)
+                    matched = runningGames.front();
             } else {
                 selectedTargetPid_ = 0;
                 if (!configuredExe.empty()) {
@@ -950,7 +955,7 @@ void Engine::SyncGameModeTarget(bool persistAutoPick, std::optional<AppConfig>& 
                         }
                     }
                 }
-                if (!matched && !runningGames.empty())
+                if (!matched && runningGames.size() == 1)
                     matched = runningGames.front();
             }
         }
