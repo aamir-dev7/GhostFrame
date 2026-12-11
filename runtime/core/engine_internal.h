@@ -75,6 +75,7 @@ private:
                         std::optional<AppConfig>& replaced);
     ce_status_t RunRecordingCommand(const Command& command, std::string& message);
     void ServiceOnce(int64_t& healthUs, int64_t& configUs);
+    void ExpireStalledRecordingStart();
     void StartSetup(PendingCommand& pending);
     void PublishSensorSettings();
     void CollectSetup();
@@ -137,6 +138,9 @@ private:
 
     uint32_t selectedTargetPid_ = 0;
     std::string selectedTargetExe_;
+    // True after an explicit picker selection; the foreground-follow logic
+    // must not override the user's choice while that process stays alive.
+    bool explicitTargetSelection_ = false;
     uint32_t lastPublishedCaptureMode_ = UINT32_MAX;
     uint32_t lastPublishedTargetPid_ = 0;
     std::string lastPublishedTargetExe_;

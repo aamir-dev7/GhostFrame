@@ -332,6 +332,7 @@ int SilentInstall(PayloadReader& payload, const CommandLine& command) {
                                                                                     : defaultDirectory;
     // A silent install does not start the program unless asked to.
     request.options = ApplyOverrides(DefaultOptions(existing.state) & ~static_cast<uint32_t>(kOptLaunch), command);
+    request.optionsOff = command.optionsOff;
     request.closeTimeoutSeconds = command.closeTimeoutSeconds;
     const InstallResult result = RunInstall(payload, request, {});
     if (!result.success) {

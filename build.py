@@ -5,6 +5,7 @@ import ctypes
 import glob
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -210,6 +211,24 @@ def main(argv: list[str] | None = None) -> int:
     env = load_vcvars_env()
     cc, cxx = find_clang_tools()
     env["PATH"] = os.path.dirname(cxx) + os.pathsep + env.get("PATH", "")
+    # ccache (when installed) turns the expensive full rebuilds -- e.g. after
+    # touching a widely-included header like common/config/config.h -- into
+    # cache hits. First build populates the cache; later builds reuse it.
+    # Disable with GF_NO_CCACHE=1.
+    launcher_args = []
+    if not os.environ.get("GF_NO_CCACHE"):
+        ccache = shutil.which("ccache")
+        if ccache:
+            # Without sloppiness, ccache's direct mode gets ~0% hits here: the
+            # build tree is recreated and header mtimes/ctimes shift, so every
+            # cache key misses and ccache falls back to the slow preprocessed
+            # mode. These three make direct hits stable on Windows.
+            env.setdefault("CCACHE_SLOPPINESS", "file_stat_matches,include_file_ctime,include_file_mtime")
+            launcher_args = [
+                f"-DCMAKE_C_COMPILER_LAUNCHER={ccache}",
+                f"-DCMAKE_CXX_COMPILER_LAUNCHER={ccache}",
+            ]
+            print(f"ccache enabled: {ccache} (GF_NO_CCACHE=1 disables)")
     cfg = subprocess.run(
         [
             "cmake",
@@ -220,6 +239,7 @@ def main(argv: list[str] | None = None) -> int:
             f"-DCMAKE_C_COMPILER={cc}",
             f"-DCMAKE_CXX_COMPILER={cxx}",
             "-DCMAKE_RC_COMPILER=rc",
+            *launcher_args,
         ],
         cwd=ROOT,
         env=env,

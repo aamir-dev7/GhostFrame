@@ -400,6 +400,26 @@ public:
         const std::string text(exeName);
         return Status(ce_games_select_target(raw(), text.c_str(), pid, request));
     }
+    Status queryProcesses(std::vector<ce_game_info_t>& out) const {
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            uint32_t total = 0;
+            const Status probe(ce_processes_query(const_cast<ce_runtime_t*>(raw()), nullptr,
+                                                  sizeof(ce_game_info_t), 0, &total));
+            if (!probe)
+                return probe;
+            out.assign(total, ce_game_info_t{});
+            uint32_t count = 0;
+            const Status result(ce_processes_query(const_cast<ce_runtime_t*>(raw()), out.data(),
+                                                   sizeof(ce_game_info_t), total, &count));
+            if (!result)
+                return result;
+            if (count <= total) {
+                out.resize(count);
+                return result;
+            }
+        }
+        return Status(CE_E_BUFFER_TOO_SMALL);
+    }
 
 private:
     using RecordingCommand = ce_status_t (*)(ce_runtime_t*, int32_t, const char*, ce_request_t*);

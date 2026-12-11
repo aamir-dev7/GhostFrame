@@ -456,14 +456,21 @@ bool MediaProcessSession::resolveGameModeTarget(uint32_t& outPid, std::string& o
         }
     }
     if (outExe.empty()) {
-        outExe = config.captureTargetProcess;
+        // Game mode resolves its configured target; desktop window-only mode
+        // resolves the selected window process. Never cross the two.
+        outExe = isGameCaptureMode() ? config.captureTargetProcess : config.captureWindowTargetProcess;
     }
     if (outPid != 0) {
         outHwnd = GetMainWindowForProcess(outPid);
         if (outExe.empty()) {
             outExe = GetProcessIdentityFromPID(outPid).imageName;
         }
-        return true;
+        if (outHwnd != NULL) {
+            return true;
+        }
+        // Multi-process apps (browsers, launchers) often have no main window
+        // on the reported pid: fall through to the exe-based window search
+        // below instead of reporting a target that cannot be captured.
     }
     if (!outExe.empty()) {
         if (MediaState().pSharedMem) {
@@ -511,6 +518,48 @@ void MediaProcessSession::prepareCaptureForRecordingStart() {
     MediaState().autoWgcFallbackArmed.store(false, std::memory_order_release);
 
     if (!isGameCaptureMode()) {
+        if (!config.captureWindowTargetProcess.empty()) {
+            // Desktop WINDOW-only mode: record only the selected process's
+            // window. An explicit selection NEVER falls back to the full
+            // monitor — if the window cannot be captured, nothing is captured
+            // and the failure is logged instead of silently widening scope.
+            uint32_t targetPid = 0;
+            std::string targetExe;
+            HWND targetHwnd = NULL;
+            resolveGameModeTarget(targetPid, targetExe, targetHwnd);
+            if (targetHwnd != NULL && IsWindow(targetHwnd)) {
+                // A minimized window renders no frames, so WGC would stall the
+                // start forever (the "stuck on Starting" case). Restore it —
+                // the same thing OBS does when a window source has no image.
+                if (IsIconic(targetHwnd)) {
+                    LogInfo("[Media] Desktop window-only target is minimized; restoring it for capture");
+                    ShowWindow(targetHwnd, SW_RESTORE);
+                    for (int i = 0; i < 25 && IsWindow(targetHwnd) && IsIconic(targetHwnd); ++i)
+                        Sleep(20);
+                }
+                const ce::process::ProcessIdentityResult targetIdentity =
+                    targetPid != 0 ? GetProcessIdentityFromPID(targetPid)
+                                   : ce::process::ProcessIdentityResult{};
+                const std::string resolvedName = !targetExe.empty() ? targetExe : targetIdentity.imageName;
+                processName = refreshActiveConfig(false, targetHwnd, targetPid, resolvedName,
+                                                  targetIdentity.imagePath);
+                if (primeWgcWindowTarget(targetHwnd, true, false)) {
+                    LogInfo("[Media] Desktop window-only capture pinned: %s (pid=%u hwnd=0x%p)",
+                            resolvedName.empty() ? "<unknown>" : resolvedName.c_str(), targetPid, targetHwnd);
+                    return;
+                }
+                LogError("[Media] Desktop window-only capture failed to init WGC for %s (pid=%u); "
+                         "NOT falling back to monitor capture",
+                         resolvedName.c_str(), targetPid);
+            } else {
+                LogError("[Media] Desktop window-only target window not found (%s); "
+                         "NOT falling back to monitor capture",
+                         config.captureWindowTargetProcess.c_str());
+            }
+            SetPreferredScreenGrab(true);
+            clearCurrentWgcTarget();
+            return;
+        }
         // Desktop Mode strictly captures the display monitor (DXGI duplication / WGC monitor), never game hooks.
         SetPreferredScreenGrab(true);
         clearCurrentWgcTarget();

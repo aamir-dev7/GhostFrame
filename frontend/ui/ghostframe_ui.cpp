@@ -2,8 +2,10 @@
 
 #include <dwmapi.h>
 #include <dxgi.h>
+#include <objbase.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <wincodec.h>
 
 #include <algorithm>
 #include <cctype>
@@ -36,6 +38,10 @@ constexpr UINT kOutsideClickPollMs = 45;
 #ifndef WDA_EXCLUDEFROMCAPTURE
 #define WDA_EXCLUDEFROMCAPTURE 0x00000011
 #endif
+
+// Defined further down; the process-icon path needs them before that point.
+std::string WideToUtf8(const std::wstring& w);
+std::wstring Utf8ToWide(const std::string& s);
 
 void EnableBorderlessGlass(HWND hwnd) {
     const MARGINS margins{-1, -1, -1, -1};
@@ -83,15 +89,71 @@ std::string JsonField(const std::string& json, const char* key) {
     if (json[pos] == '"') {
         ++pos;
         std::string val;
+        const auto appendCodePoint = [&val](uint32_t cp) {
+            if (cp < 0x80) {
+                val.push_back(static_cast<char>(cp));
+            } else if (cp < 0x800) {
+                val.push_back(static_cast<char>(0xC0u | (cp >> 6)));
+                val.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+            } else if (cp < 0x10000) {
+                val.push_back(static_cast<char>(0xE0u | (cp >> 12)));
+                val.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+                val.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+            } else {
+                val.push_back(static_cast<char>(0xF0u | (cp >> 18)));
+                val.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
+                val.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+                val.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+            }
+        };
+        const auto readHex4 = [&](size_t at, uint32_t& out) {
+            if (at + 4 > json.size())
+                return false;
+            out = 0;
+            for (size_t i = 0; i < 4; ++i) {
+                const char c = json[at + i];
+                out <<= 4;
+                if (c >= '0' && c <= '9')
+                    out |= static_cast<uint32_t>(c - '0');
+                else if (c >= 'a' && c <= 'f')
+                    out |= static_cast<uint32_t>(c - 'a' + 10);
+                else if (c >= 'A' && c <= 'F')
+                    out |= static_cast<uint32_t>(c - 'A' + 10);
+                else
+                    return false;
+            }
+            return true;
+        };
         while (pos < json.size() && json[pos] != '"') {
             if (json[pos] == '\\' && pos + 1 < json.size()) {
                 ++pos;
                 switch (json[pos]) {
                     case '"': val.push_back('"'); break;
                     case '\\': val.push_back('\\'); break;
+                    case '/': val.push_back('/'); break;
+                    case 'b': val.push_back('\b'); break;
+                    case 'f': val.push_back('\f'); break;
                     case 'n': val.push_back('\n'); break;
                     case 'r': val.push_back('\r'); break;
                     case 't': val.push_back('\t'); break;
+                    case 'u': {
+                        // WebView2 may escape non-ASCII as \uXXXX (with surrogate
+                        // pairs); decode to UTF-8 instead of dropping the escape.
+                        uint32_t cp = 0;
+                        if (readHex4(pos + 1, cp)) {
+                            pos += 4;
+                            if (cp >= 0xD800 && cp <= 0xDBFF && pos + 6 < json.size() && json[pos + 1] == '\\' &&
+                                json[pos + 2] == 'u') {
+                                uint32_t low = 0;
+                                if (readHex4(pos + 3, low) && low >= 0xDC00 && low <= 0xDFFF) {
+                                    cp = 0x10000u + ((cp - 0xD800u) << 10) + (low - 0xDC00u);
+                                    pos += 6;
+                                }
+                            }
+                            appendCodePoint(cp);
+                        }
+                        break;
+                    }
                     default: val.push_back(json[pos]); break;
                 }
             } else {
@@ -150,6 +212,476 @@ bool EqualsIgnoreCase(std::string_view a, std::string_view b) {
             return false;
     }
     return true;
+}
+
+// ---- Target-window preview (lightweight: one frame on demand, 320px JPEG) ----
+// The preview is a confirmation aid only: it never starts a capture session and
+// adds no per-frame cost to recording. PrintWindow is tried first (works even
+// when the game window is partially covered); a near-black result (typical for
+// exclusive-fullscreen DirectX) falls back to a screen BitBlt of the client
+// rect, and if that is also black no preview is shown.
+struct PreviewWindowSearch {
+    DWORD pid = 0;
+    HWND best = nullptr;
+    LONG bestArea = 0;
+};
+
+BOOL CALLBACK FindPreviewWindowProc(HWND hwnd, LPARAM lParam) {
+    auto* search = reinterpret_cast<PreviewWindowSearch*>(lParam);
+    if (!IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER) != nullptr)
+        return TRUE;
+    // A minimized window renders nothing (its rect sits at -32000,-32000),
+    // so capturing it only yields black frames; skip it.
+    if (IsIconic(hwnd))
+        return TRUE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != search->pid)
+        return TRUE;
+    RECT rect{};
+    if (!GetWindowRect(hwnd, &rect))
+        return TRUE;
+    const LONG area = (rect.right - rect.left) * (rect.bottom - rect.top);
+    if (area > search->bestArea && rect.right > rect.left && rect.bottom > rect.top) {
+        search->bestArea = area;
+        search->best = hwnd;
+    }
+    return TRUE;
+}
+
+bool CaptureWindowBgra(HWND hwnd, bool viaPrintWindow, std::vector<uint8_t>& out, int& width, int& height) {
+    RECT client{};
+    if (!GetClientRect(hwnd, &client) || client.right <= client.left || client.bottom <= client.top)
+        return false;
+    width = static_cast<int>(client.right - client.left);
+    height = static_cast<int>(client.bottom - client.top);
+    if (width < 16 || height < 16 || width > 8192 || height > 8192)
+        return false;
+
+    HDC screenDc = GetDC(nullptr);
+    if (!screenDc)
+        return false;
+    HDC memDc = CreateCompatibleDC(screenDc);
+    if (!memDc) {
+        ReleaseDC(nullptr, screenDc);
+        return false;
+    }
+    HBITMAP bitmap = CreateCompatibleBitmap(screenDc, width, height);
+    if (!bitmap) {
+        DeleteDC(memDc);
+        ReleaseDC(nullptr, screenDc);
+        return false;
+    }
+    HGDIOBJ previous = SelectObject(memDc, bitmap);
+    bool painted = false;
+    if (viaPrintWindow) {
+        painted = PrintWindow(hwnd, memDc, PW_CLIENTONLY | PW_RENDERFULLCONTENT) != FALSE;
+    } else {
+        POINT origin{client.left, client.top};
+        ClientToScreen(hwnd, &origin);
+        painted = BitBlt(memDc, 0, 0, width, height, screenDc, origin.x, origin.y, SRCCOPY) != FALSE;
+    }
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;  // top-down
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    out.assign(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u, 0);
+    const int lines = GetDIBits(memDc, bitmap, 0, static_cast<UINT>(height), out.data(), &info, DIB_RGB_COLORS);
+    SelectObject(memDc, previous);
+    DeleteObject(bitmap);
+    DeleteDC(memDc);
+    ReleaseDC(nullptr, screenDc);
+    return painted && lines == height;
+}
+
+double AverageSampledLuminance(const std::vector<uint8_t>& bgra) {
+    if (bgra.empty())
+        return 0.0;
+    uint64_t sum = 0;
+    uint64_t count = 0;
+    for (size_t i = 0; i + 3 < bgra.size(); i += 64) {  // every 16th pixel
+        sum += static_cast<uint64_t>(bgra[i]) + bgra[i + 1] + bgra[i + 2];
+        ++count;
+    }
+    return count == 0 ? 0.0 : static_cast<double>(sum) / (static_cast<double>(count) * 3.0);
+}
+
+std::string Base64EncodeBytes(const uint8_t* data, size_t size) {
+    static constexpr char kAlphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((size + 2) / 3) * 4);
+    for (size_t i = 0; i < size; i += 3) {
+        const size_t remaining = size - i;
+        uint32_t triple = static_cast<uint32_t>(data[i]) << 16;
+        if (remaining > 1)
+            triple |= static_cast<uint32_t>(data[i + 1]) << 8;
+        if (remaining > 2)
+            triple |= data[i + 2];
+        out += kAlphabet[(triple >> 18) & 0x3Fu];
+        out += kAlphabet[(triple >> 12) & 0x3Fu];
+        out += remaining > 1 ? kAlphabet[(triple >> 6) & 0x3Fu] : '=';
+        out += remaining > 2 ? kAlphabet[triple & 0x3Fu] : '=';
+    }
+    return out;
+}
+
+std::string EncodeBgraAsJpegDataUri(const std::vector<uint8_t>& bgra, int width, int height) {
+    // Downscale to at most 320px wide (nearest neighbour is plenty for a
+    // confirmation thumbnail and keeps this path's cost negligible).
+    constexpr int kMaxPreviewWidth = 320;
+    int outWidth = width;
+    int outHeight = height;
+    std::vector<uint8_t> pixels = bgra;
+    if (width > kMaxPreviewWidth) {
+        outWidth = kMaxPreviewWidth;
+        outHeight = std::max(1, height * kMaxPreviewWidth / width);
+        pixels.assign(static_cast<size_t>(outWidth) * static_cast<size_t>(outHeight) * 4u, 0);
+        for (int y = 0; y < outHeight; ++y) {
+            const int srcY = y * height / outHeight;
+            for (int x = 0; x < outWidth; ++x) {
+                const int srcX = x * width / outWidth;
+                const size_t src = (static_cast<size_t>(srcY) * static_cast<size_t>(width) + srcX) * 4u;
+                const size_t dst = (static_cast<size_t>(y) * static_cast<size_t>(outWidth) + x) * 4u;
+                pixels[dst] = bgra[src];
+                pixels[dst + 1] = bgra[src + 1];
+                pixels[dst + 2] = bgra[src + 2];
+                pixels[dst + 3] = 255;
+            }
+        }
+    }
+
+    const HRESULT hrInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(hrInit) && hrInit != RPC_E_CHANGED_MODE)
+        return {};
+
+    IWICImagingFactory* factory = nullptr;
+    IStream* stream = nullptr;
+    IWICBitmapEncoder* encoder = nullptr;
+    IWICBitmapFrameEncode* frame = nullptr;
+    IPropertyBag2* options = nullptr;
+    HGLOBAL global = nullptr;
+    std::string dataUri;
+    do {
+        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))))
+            break;
+        global = GlobalAlloc(GMEM_MOVEABLE, 0);
+        if (!global || FAILED(CreateStreamOnHGlobal(global, FALSE, &stream)))
+            break;
+        if (FAILED(factory->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &encoder)))
+            break;
+        if (FAILED(encoder->Initialize(stream, WICBitmapEncoderNoCache)))
+            break;
+        // The options bag is an OUT parameter of CreateNewFrame and must be
+        // handed to Initialize (passing nullptr here made every encode fail,
+        // which is why previews came up empty). Mirrors screenshot_encoding.
+        if (FAILED(encoder->CreateNewFrame(&frame, &options)))
+            break;
+        if (FAILED(frame->Initialize(options)))
+            break;
+        if (FAILED(frame->SetSize(static_cast<UINT>(outWidth), static_cast<UINT>(outHeight))))
+            break;
+        WICPixelFormatGUID pixelFormat = GUID_WICPixelFormat32bppBGRA;
+        if (FAILED(frame->SetPixelFormat(&pixelFormat)))
+            break;
+        // The JPEG encoder does not support 32bpp BGRA: SetPixelFormat returns
+        // the closest format it accepts (24bpp BGR). Rejecting that made every
+        // preview encode fail (PNG screenshots keep BGRA, so the same check is
+        // fine there). Accept what WIC picked and convert when needed.
+        const UINT pitch = static_cast<UINT>(outWidth) * 4u;
+        if (pixelFormat == GUID_WICPixelFormat32bppBGRA) {
+            if (FAILED(frame->WritePixels(static_cast<UINT>(outHeight), pitch,
+                                          static_cast<UINT>(pixels.size()), pixels.data())))
+                break;
+        } else if (pixelFormat == GUID_WICPixelFormat24bppBGR) {
+            std::vector<uint8_t> bgr(static_cast<size_t>(outWidth) * static_cast<size_t>(outHeight) * 3u, 0);
+            for (int y = 0; y < outHeight; ++y) {
+                for (int x = 0; x < outWidth; ++x) {
+                    const size_t src = (static_cast<size_t>(y) * outWidth + x) * 4u;
+                    const size_t dst = (static_cast<size_t>(y) * outWidth + x) * 3u;
+                    bgr[dst] = pixels[src];
+                    bgr[dst + 1] = pixels[src + 1];
+                    bgr[dst + 2] = pixels[src + 2];
+                }
+            }
+            if (FAILED(frame->WritePixels(static_cast<UINT>(outHeight), static_cast<UINT>(outWidth) * 3u,
+                                          static_cast<UINT>(bgr.size()), bgr.data())))
+                break;
+        } else {
+            break;  // encoder picked an unexpected format: no preview this tick
+        }
+        if (FAILED(frame->Commit()) || FAILED(encoder->Commit()))
+            break;
+        HGLOBAL written = nullptr;
+        if (FAILED(GetHGlobalFromStream(stream, &written)) || !written)
+            break;
+        const SIZE_T size = GlobalSize(written);
+        const void* locked = GlobalLock(written);
+        if (locked && size > 0) {
+            dataUri = "data:image/jpeg;base64," +
+                      Base64EncodeBytes(static_cast<const uint8_t*>(locked), size);
+        }
+        if (locked)
+            GlobalUnlock(written);
+    } while (false);
+
+    if (options)
+        options->Release();
+    if (frame)
+        frame->Release();
+    if (encoder)
+        encoder->Release();
+    if (stream)
+        stream->Release();
+    if (factory)
+        factory->Release();
+    if (global)
+        GlobalFree(global);
+    return dataUri;
+}
+
+std::string CaptureProcessPreviewDataUri(uint32_t pid) {
+    if (pid == 0)
+        return {};
+    PreviewWindowSearch search;
+    search.pid = pid;
+    EnumWindows(FindPreviewWindowProc, reinterpret_cast<LPARAM>(&search));
+    if (!search.best)
+        return {};
+    std::vector<uint8_t> bgra;
+    int width = 0;
+    int height = 0;
+    if (!CaptureWindowBgra(search.best, true, bgra, width, height))
+        return {};
+    const double printLuminance = AverageSampledLuminance(bgra);
+    if (printLuminance < 6.0) {
+        // PrintWindow came back black (common for hardware-accelerated games):
+        // try copying what is actually on screen inside the client rect.
+        std::vector<uint8_t> screenBgra;
+        int screenW = 0;
+        int screenH = 0;
+        const bool screenOk = CaptureWindowBgra(search.best, false, screenBgra, screenW, screenH);
+        const double screenLuminance = screenOk ? AverageSampledLuminance(screenBgra) : 0.0;
+        if (screenOk && screenLuminance >= 1.5) {
+            bgra = std::move(screenBgra);
+            width = screenW;
+            height = screenH;
+        } else if (printLuminance < 1.5) {
+            return {};  // genuinely black from both routes: no preview frame
+        }
+        // else: very dark scene (night/dark game) — keep the PrintWindow frame
+    }
+    return EncodeBgraAsJpegDataUri(bgra, width, height);
+}
+
+// Small RGBA images (process icons) encode far better as PNG: crisp at 16 px
+// and lossless, which is what makes them look like Task Manager's icons.
+std::string EncodeRgbaAsPngDataUri(const std::vector<uint8_t>& rgba, int width, int height) {
+    if (rgba.empty() || width <= 0 || height <= 0)
+        return {};
+    const HRESULT hrInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(hrInit) && hrInit != RPC_E_CHANGED_MODE)
+        return {};
+
+    IWICImagingFactory* factory = nullptr;
+    IStream* stream = nullptr;
+    IWICBitmapEncoder* encoder = nullptr;
+    IWICBitmapFrameEncode* frame = nullptr;
+    IPropertyBag2* options = nullptr;
+    HGLOBAL global = nullptr;
+    std::string dataUri;
+    do {
+        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))))
+            break;
+        global = GlobalAlloc(GMEM_MOVEABLE, 0);
+        if (!global || FAILED(CreateStreamOnHGlobal(global, FALSE, &stream)))
+            break;
+        if (FAILED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)))
+            break;
+        if (FAILED(encoder->Initialize(stream, WICBitmapEncoderNoCache)))
+            break;
+        if (FAILED(encoder->CreateNewFrame(&frame, &options)))
+            break;
+        if (FAILED(frame->Initialize(options)))
+            break;
+        if (FAILED(frame->SetSize(static_cast<UINT>(width), static_cast<UINT>(height))))
+            break;
+        WICPixelFormatGUID pixelFormat = GUID_WICPixelFormat32bppRGBA;
+        if (FAILED(frame->SetPixelFormat(&pixelFormat)) || pixelFormat != GUID_WICPixelFormat32bppRGBA)
+            break;
+        const UINT pitch = static_cast<UINT>(width) * 4u;
+        if (FAILED(frame->WritePixels(static_cast<UINT>(height), pitch, static_cast<UINT>(rgba.size()),
+                                      const_cast<BYTE*>(rgba.data()))))
+            break;
+        if (FAILED(frame->Commit()) || FAILED(encoder->Commit()))
+            break;
+        HGLOBAL written = nullptr;
+        if (FAILED(GetHGlobalFromStream(stream, &written)) || !written)
+            break;
+        const SIZE_T size = GlobalSize(written);
+        const void* locked = GlobalLock(written);
+        if (locked && size > 0)
+            dataUri = "data:image/png;base64," + Base64EncodeBytes(static_cast<const uint8_t*>(locked), size);
+        if (locked)
+            GlobalUnlock(written);
+    } while (false);
+
+    if (options)
+        options->Release();
+    if (frame)
+        frame->Release();
+    if (encoder)
+        encoder->Release();
+    if (stream)
+        stream->Release();
+    if (factory)
+        factory->Release();
+    if (global)
+        GlobalFree(global);
+    return dataUri;
+}
+
+// Resolves the executable behind a pid through the documented image-name query
+// so the shell can hand back the very icon Explorer and Task Manager display.
+std::string QueryProcessImagePath(uint32_t pid) {
+    if (pid == 0)
+        return {};
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process)
+        return {};
+    std::wstring path(32768, L'\0');
+    DWORD size = static_cast<DWORD>(path.size());
+    std::string narrow;
+    if (QueryFullProcessImageNameW(process, 0, path.data(), &size) && size > 0) {
+        path.resize(size);
+        narrow = WideToUtf8(path);
+    }
+    CloseHandle(process);
+    return narrow;
+}
+
+std::string EncodeShellIconDataUri(HICON icon) {
+    if (!icon)
+        return {};
+    const int extent = 32;  // large icon size: crisp when scaled to 16 px
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = extent;
+    bmi.bmiHeader.biHeight = -extent;  // top-down
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP dib = CreateDIBSection(nullptr, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!dib || !bits)
+        return {};
+    HDC dc = CreateCompatibleDC(nullptr);
+    std::string dataUri;
+    if (dc) {
+        HGDIOBJ previous = SelectObject(dc, dib);
+        DrawIconEx(dc, 0, 0, icon, extent, extent, 0, nullptr, DI_NORMAL);
+        SelectObject(dc, previous);
+        const auto* pixels = static_cast<const uint8_t*>(bits);
+        std::vector<uint8_t> rgba(static_cast<size_t>(extent) * static_cast<size_t>(extent) * 4u, 0);
+        for (size_t i = 0; i < rgba.size(); i += 4) {
+            rgba[i] = pixels[i + 2];
+            rgba[i + 1] = pixels[i + 1];
+            rgba[i + 2] = pixels[i];
+            rgba[i + 3] = pixels[i + 3];
+        }
+        dataUri = EncodeRgbaAsPngDataUri(rgba, extent, extent);
+        DeleteDC(dc);
+    }
+    DeleteObject(dib);
+    return dataUri;
+}
+
+// Japanese apps ship 256 px icons: the 32 px variant keeps the list identical
+// to Task Manager. Falls back to the path-based shell icon when a process image
+// cannot be opened (protected/elevated targets).
+std::string ShellIconDataUriForProcess(uint32_t pid, const std::string& exeName) {
+    SHFILEINFOW info{};
+    int largeIconSize = 32;
+    int smallIconSize = 16;
+    using GetIconSizesForDpiFn = HRESULT(WINAPI*)(UINT, int*, int*);
+    static GetIconSizesForDpiFn getIconSizesForDpi = []() -> GetIconSizesForDpiFn {
+        HMODULE shell32 = LoadLibraryExW(L"shell32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!shell32)
+            return nullptr;
+        return reinterpret_cast<GetIconSizesForDpiFn>(
+            reinterpret_cast<void*>(GetProcAddress(shell32, "GetIconSizesForDpi")));
+    }();
+    if (getIconSizesForDpi)
+        (void)getIconSizesForDpi(96, &smallIconSize, &largeIconSize);
+    largeIconSize = std::clamp(largeIconSize, 16, 64);
+    (void)smallIconSize;
+
+    std::string imagePath = QueryProcessImagePath(pid);
+    if (!imagePath.empty()) {
+        const std::wstring widePath = Utf8ToWide(imagePath);
+        if (!widePath.empty() &&
+            SHGetFileInfoW(widePath.c_str(), 0, &info, sizeof(info), SHGFI_ICON | SHGFI_LARGEICON)) {
+            if (info.hIcon) {
+                std::string uri = EncodeShellIconDataUri(info.hIcon);
+                DestroyIcon(info.hIcon);
+                if (!uri.empty())
+                    return uri;
+            }
+        }
+    }
+    if (!exeName.empty()) {
+        // A bare exe name would be resolved against the current directory, so it
+        // could pick up an unrelated file. Only use it when it names a real path
+        // we failed to open above.
+        const std::wstring wideExe = Utf8ToWide(exeName);
+        if (wideExe.find_first_of(L"\\/") != std::wstring::npos &&
+            SHGetFileInfoW(wideExe.c_str(), 0, &info, sizeof(info), SHGFI_ICON | SHGFI_LARGEICON)) {
+            if (info.hIcon) {
+                std::string uri = EncodeShellIconDataUri(info.hIcon);
+                DestroyIcon(info.hIcon);
+                if (!uri.empty())
+                    return uri;
+            }
+        }
+    }
+    // Last resort: the generic application icon, never an empty gap.
+    if (SHGetFileInfoW(L"x.exe", FILE_ATTRIBUTE_NORMAL, &info, sizeof(info), SHGFI_ICON | SHGFI_LARGEICON)) {
+        if (info.hIcon) {
+            std::string uri = EncodeShellIconDataUri(info.hIcon);
+            DestroyIcon(info.hIcon);
+            return uri;
+        }
+    }
+    return {};
+}
+
+// Cached per-pid icon lookup. The candidate list is rebuilt on every state
+// publish, so the cache is keyed by pid + exe and pruned to the live list; only
+// genuinely new processes pay for icon extraction and PNG encoding.
+std::vector<ProcessIconEntry> ResolveProcessIconDataUris(std::vector<ProcessIconEntry>& cache,
+                                                         const std::vector<ce_game_info_t>& processes) {
+    std::vector<ProcessIconEntry> resolved;
+    resolved.reserve(processes.size());
+    std::vector<ProcessIconEntry> nextCache;
+    nextCache.reserve(cache.size());
+    for (const auto& p : processes) {
+        const std::string exe(p.exe_name);
+        const auto hit = std::find_if(cache.begin(), cache.end(), [&](const ProcessIconEntry& entry) {
+            return entry.pid == p.pid && EqualsIgnoreCase(entry.exe, exe);
+        });
+        if (hit != cache.end()) {
+            nextCache.push_back(*hit);
+            resolved.push_back(*hit);
+            continue;
+        }
+        ProcessIconEntry entry{p.pid, exe, ShellIconDataUriForProcess(p.pid, exe)};
+        nextCache.push_back(entry);
+        resolved.push_back(std::move(entry));
+    }
+    cache = std::move(nextCache);
+    return resolved;
 }
 
 std::string NormalizeFpsToken(std::string raw) {
@@ -281,11 +813,15 @@ std::string FormatFileSize(uint64_t bytes) {
 
 bool ResolveSafeClipPath(const ghostframe::Runtime& rt, const std::string& filenameUtf8, std::filesystem::path& outPath) {
     if (filenameUtf8.empty() || filenameUtf8.find('/') != std::string::npos ||
-        filenameUtf8.find('\\') != std::string::npos || filenameUtf8.find("..") != std::string::npos) {
+        filenameUtf8.find('\\') != std::string::npos) {
         return false;
     }
     const std::wstring wname = Utf8ToWide(filenameUtf8);
-    if (wname.empty())
+    if (wname.empty() || wname == L"." || wname == L"..")
+        return false;
+    // The name must be a single leaf segment ("a..b.mkv" is fine, ".." traversal is not).
+    const std::filesystem::path leaf(wname);
+    if (leaf.filename().wstring() != wname)
         return false;
     std::filesystem::path candidate = ResolveCapturesFolder(rt) / wname;
     std::error_code ec;
@@ -755,11 +1291,22 @@ void GhostFrameUi::HandleHotkey(int32_t hotkeyAction) {
     }
 }
 
-void GhostFrameUi::HandleFinalized(const char* outputPath, bool ok) {
-    std::string msg = ok ? "Recording saved cleanly" : "Recording ended";
+void GhostFrameUi::HandleFinalized(const char* outputPath, bool ok, const char* message) {
+    const std::string detail = message ? message : "";
+    std::string msg;
     if (outputPath && *outputPath) {
         std::filesystem::path p(Utf8ToWide(outputPath));
-        msg = "Saved: " + WideToUtf8(p.filename().wstring());
+        const std::string name = WideToUtf8(p.filename().wstring());
+        if (!ok)
+            msg = detail.empty() ? ("Recording failed: " + name) : (detail + ": " + name);
+        else if (!detail.empty())
+            msg = "Saved with issues: " + name + " (" + detail + ")";
+        else
+            msg = "Saved: " + name;
+    } else if (!ok) {
+        msg = detail.empty() ? "Recording failed" : detail;
+    } else {
+        msg = detail.empty() ? "Recording saved cleanly" : detail;
     }
     RefreshRecentRecordings();
     SyncFromRuntime(msg.c_str());
@@ -823,15 +1370,12 @@ void GhostFrameUi::ApplySettingsEdits(const std::vector<std::tuple<std::string, 
         return;
     }
     for (const auto& [sec, key, val] : edits) {
-        if (EqualsIgnoreCase(sec, "Video") && EqualsIgnoreCase(key, "encoder")) {
-            edit.set(sec, key, "auto");
-        } else if (EqualsIgnoreCase(sec, "Video") && EqualsIgnoreCase(key, "fps")) {
+        if (EqualsIgnoreCase(sec, "Video") && EqualsIgnoreCase(key, "fps")) {
             edit.set(sec, key, NormalizeFpsToken(val));
-        } else if ((EqualsIgnoreCase(sec, "Audio") || EqualsIgnoreCase(sec, "SystemAudio") ||
-                    EqualsIgnoreCase(sec, "Microphone")) &&
-                   EqualsIgnoreCase(key, "codec")) {
-            edit.set(sec, key, "flac");
         } else {
+            // Encoder/codec values pass through as sent; settings validation
+            // rejects unknown names with a diagnostic instead of this layer
+            // silently rewriting the user's choice to auto/flac.
             edit.set(sec, key, val);
         }
     }
@@ -858,9 +1402,30 @@ void GhostFrameUi::HandleWebCommand(const std::string& jsonUtf8) {
         return;
     }
     if (cmd == "toggle_record") {
+        // Fire the start/toggle immediately and reflect the engine's answer in
+        // the same sync. A refusal must never leave the drawer stuck on
+        // "Starting" with nothing happening.
         const ghostframe::Status st = runtime_.toggleRecording(ghostframe::Mode::Video, "GhostFrame UI");
-        SyncFromRuntime(!st ? (st.code() == CE_E_NOT_FOUND ? "No running target game to record" : st.message())
-                            : nullptr);
+        std::string toast;
+        if (!st) {
+            const int code = static_cast<int>(st.code());
+            if (code == CE_E_NOT_FOUND)
+                toast = "No running capture target - pick a process first";
+            else if (code == CE_E_INVALID_STATE)
+                toast = "Recorder is still starting up - try again in a moment";
+            else if (code == CE_E_BUSY)
+                toast = "Another recording request is already in flight";
+            else if (const char* msg = st.message(); msg && *msg)
+                toast = msg;
+            else
+                toast = "Recording could not be started";
+        }
+        SyncFromRuntime(toast.empty() ? nullptr : toast.c_str());
+        // The engine confirms live on its own thread; poll fast for a short
+        // window so the drawer flips to "Recording" the instant it happens
+        // instead of waiting for the 1 s refresh tick.
+        if (st)
+            fastPollUntilMs_ = GetTickCount64() + 4000;
         return;
     }
     if (cmd == "toggle_pause") {
@@ -1089,12 +1654,74 @@ void GhostFrameUi::HandleWebCommand(const std::string& jsonUtf8) {
         }
         return;
     }
+    if (cmd == "select_process") {
+        // Unified picker selection with automatic routing: the process kind
+        // decides the recorder. A game goes to Game mode (hook/WGC window,
+        // never the desktop); an app goes to Desktop window-only capture
+        // (only that window, never the full monitor). The user can therefore
+        // never record the "wrong scope" by picking in the wrong tab.
+        const std::string exe = JsonField(jsonUtf8, "exe");
+        uint32_t pid = 0;
+        const std::string pidStr = JsonField(jsonUtf8, "pid");
+        if (!pidStr.empty()) {
+            try {
+                pid = static_cast<uint32_t>(std::stoul(pidStr));
+            } catch (...) {
+                pid = 0;
+            }
+        }
+        std::vector<ce_game_info_t> procs;
+        (void)runtime_.queryProcesses(procs);
+        const ce_game_info_t* found = nullptr;
+        for (const auto& p : procs) {
+            if ((pid != 0 && p.pid == pid) || (!exe.empty() && EqualsIgnoreCase(p.exe_name, exe))) {
+                found = &p;
+                break;
+            }
+        }
+        if (!found) {
+            SyncFromRuntime("That process is no longer running — press Scan and pick again.");
+            return;
+        }
+        // Route broadly: detected games, anything whose profile resolves to
+        // inject capture, and fullscreen 3D windows are treated as games so
+        // exclusive-fullscreen titles go through the game path (WGC window
+        // capture of an exclusive-fullscreen window would come up black).
+        const bool isGame = (found->flags & CE_GAME_FLAG_DETECTED) != 0 ||
+                            std::string(found->capture_mode) == "inject" ||
+                            ((found->flags & CE_GAME_FLAG_FULLSCREEN) != 0 && found->graphics_api[0] != '\0');
+        const std::string foundExe(found->exe_name);
+        const std::string foundTitle(found->display_name[0] ? std::string(found->display_name) : foundExe);
+        const ghostframe::Status modeSt = runtime_.setCaptureMode(isGame ? "game" : "desktop");
+        if (!modeSt) {
+            SyncFromRuntime(modeSt.message());
+            return;
+        }
+        const ghostframe::Status selSt = runtime_.selectGameTarget(foundExe, found->pid);
+        if (!selSt) {
+            SyncFromRuntime(selSt.message());
+            return;
+        }
+        const std::string routeToast =
+            isGame ? ("Game capture: " + foundTitle + " — only this game will be recorded")
+                   : ("Window capture: " + foundTitle +
+                      " — only this window will be recorded, not your desktop");
+        SyncFromRuntime(routeToast.c_str());
+        return;
+    }
+    if (cmd == "clear_target") {
+        const ghostframe::Status st = runtime_.selectGameTarget("", 0);
+        SyncFromRuntime(st ? "Target cleared - back to mode default" : st.message());
+        return;
+    }
     if (cmd == "set_codec") {
-        ApplySettingsEdits({{"Video", "encoder", "auto"}}, nullptr);
+        const std::string encoder = JsonField(jsonUtf8, "encoder");
+        ApplySettingsEdits({{"Video", "encoder", encoder.empty() ? "auto" : encoder}}, nullptr);
         return;
     }
     if (cmd == "set_audio_codec") {
-        ApplySettingsEdits({{"Audio", "codec", "flac"}}, nullptr);
+        const std::string codec = JsonField(jsonUtf8, "codec");
+        ApplySettingsEdits({{"Audio", "codec", codec.empty() ? "flac" : codec}}, nullptr);
         return;
     }
     if (cmd == "set_resolution") {
@@ -1160,7 +1787,16 @@ void GhostFrameUi::HandleWebCommand(const std::string& jsonUtf8) {
     }
 }
 
-std::string GhostFrameUi::BuildStateJson(const char* optionalToast) const {
+void GhostFrameUi::RefreshScanCaches() {
+    const ULONGLONG nowMs = GetTickCount64();
+    if (lastProcessScanMs_ != 0 && nowMs - lastProcessScanMs_ < 2500)
+        return;
+    lastProcessScanMs_ = nowMs;
+    (void)runtime_.queryGames(gamesCache_);
+    (void)runtime_.queryProcesses(processesCache_);
+}
+
+std::string GhostFrameUi::BuildStateJson(const char* optionalToast) {
     const auto st = runtime_.status();
     const int32_t recState = st.result ? st.value.recording_state : CE_RECORDING_IDLE;
     const LiveSharedTelemetry live = ReadLiveSharedTelemetry();
@@ -1201,8 +1837,8 @@ std::string GhostFrameUi::BuildStateJson(const char* optionalToast) const {
     }
     const bool isPaused = live.paused || (readinessOk && readiness.state == CE_READINESS_PAUSED);
 
-    std::vector<ce_game_info_t> games;
-    (void)runtime_.queryGames(games);
+    RefreshScanCaches();
+    const std::vector<ce_game_info_t>& games = gamesCache_;
 
     std::string captureMode = (readinessOk && readiness.capture_mode[0])
                                   ? std::string(readiness.capture_mode)
@@ -1217,13 +1853,48 @@ std::string GhostFrameUi::BuildStateJson(const char* optionalToast) const {
                                       : ReadSettingOr(runtime_, "Capture", "target_process", "");
     const uint32_t targetPid = readinessOk ? readiness.target_pid : 0;
 
+    // Target preview: refresh at most every 1s and only while the drawer is
+    // open, so an idle/closed drawer costs nothing. A failed (black) capture
+    // keeps the last good frame for the same pid.
+    if (targetPid != 0 && IsOverlayVisible()) {
+        const ULONGLONG nowMs = GetTickCount64();
+        if (previewPid_ != targetPid || nowMs - lastPreviewMs_ >= 1000) {
+            std::string uri = CaptureProcessPreviewDataUri(targetPid);
+            if (!uri.empty()) {
+                previewDataUri_ = std::move(uri);
+                previewPid_ = targetPid;
+            } else if (previewPid_ != targetPid) {
+                previewDataUri_.clear();
+            }
+            lastPreviewMs_ = nowMs;
+        }
+    } else if (targetPid == 0) {
+        previewDataUri_.clear();
+        previewPid_ = 0;
+    }
+
+    const std::vector<ce_game_info_t>& processes = processesCache_;
+    const std::string windowTargetExe = ReadSettingOr(runtime_, "Capture", "window_target_process", "");
+
+    // Real shell icons for the picker, exactly what Task Manager shows. Each
+    // distinct executable path is resolved once and the encoded image is cached
+    // until the process list itself changes.
+    std::vector<ProcessIconEntry> icons = ResolveProcessIconDataUris(processIconCache_, processes);
+
     std::string elapsed = "00:00";
     if (recState == CE_RECORDING_LIVE && liveSinceMs_ != 0) {
         const uint64_t secs = (GetTickCount64() - liveSinceMs_) / 1000;
         char buf[16];
-        snprintf(buf, sizeof(buf), "%02llu:%02llu",
-                 static_cast<unsigned long long>(secs / 60),
-                 static_cast<unsigned long long>(secs % 60));
+        if (secs >= 3600) {
+            snprintf(buf, sizeof(buf), "%llu:%02llu:%02llu",
+                     static_cast<unsigned long long>(secs / 3600),
+                     static_cast<unsigned long long>((secs / 60) % 60),
+                     static_cast<unsigned long long>(secs % 60));
+        } else {
+            snprintf(buf, sizeof(buf), "%02llu:%02llu",
+                     static_cast<unsigned long long>(secs / 60),
+                     static_cast<unsigned long long>(secs % 60));
+        }
         elapsed = buf;
     }
 
@@ -1233,8 +1904,8 @@ std::string GhostFrameUi::BuildStateJson(const char* optionalToast) const {
     const int brMbps = ExtractMbps(brSetting, 75);
     const std::string qPreset =
         NormalizeQualityPresetToken(ReadSettingOr(runtime_, "Video", "quality_preset", "original"));
-    const std::string encoder = "auto";
-    const std::string audioCodec = "flac";
+    const std::string encoder = ReadSettingOr(runtime_, "Video", "encoder", "auto");
+    const std::string audioCodec = ReadSettingOr(runtime_, "Audio", "codec", "flac");
     const bool scalingOn = ReadBoolOr(runtime_, "VideoScaling", "enabled", false);
     const std::string resolution =
         scalingOn ? NormalizeResolutionToken(ReadSettingOr(runtime_, "VideoScaling", "output_resolution", "native"))
@@ -1338,6 +2009,30 @@ std::string GhostFrameUi::BuildStateJson(const char* optionalToast) const {
         j += "\"" + EscapeJson(exe) + "\"";
     }
     j += "]";
+
+    j += ",\"windowTargetExe\":\"" + EscapeJson(windowTargetExe) + "\"";
+    j += ",\"targetPreview\":\"" + EscapeJson(previewDataUri_) + "\"";
+    j += ",\"previewPid\":" + std::to_string(previewPid_);
+
+    j += ",\"processes\":[";
+    bool firstProc = true;
+    for (size_t idx = 0; idx < processes.size(); ++idx) {
+        const auto& p = processes[idx];
+        if (!firstProc)
+            j += ",";
+        firstProc = false;
+        const bool isGame = (p.flags & CE_GAME_FLAG_DETECTED) != 0;
+        const bool procSelected = (p.flags & CE_GAME_FLAG_SELECTED) != 0 ||
+                                  (targetPid != 0 && p.pid == targetPid) ||
+                                  (!targetExe.empty() && EqualsIgnoreCase(p.exe_name, targetExe));
+        j += "{\"pid\":" + std::to_string(p.pid);
+        j += ",\"exe\":\"" + EscapeJson(p.exe_name) + "\"";
+        j += ",\"icon\":\"" + EscapeJson(icons[idx].dataUri) + "\"";
+        j += ",\"kind\":\"" + std::string(isGame ? "game" : "window") + "\"";
+        j += ",\"selected\":" + std::string(procSelected ? "true" : "false");
+        j += "}";
+    }
+    j += "]";
     if (optionalToast && *optionalToast) {
         j += ",\"toast\":\"" + EscapeJson(optionalToast) + "\"";
     }
@@ -1385,8 +2080,18 @@ LRESULT CALLBACK GhostFrameUi::OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam
                     return 0;
                 }
                 if (wParam == kStateRefreshTimerId) {
-                    if (self->IsOverlayVisible() && self->lastRecordingState_ != CE_RECORDING_LIVE)
+                    const bool pollFast = self->fastPollUntilMs_ != 0 &&
+                                          GetTickCount64() < self->fastPollUntilMs_ &&
+                                          self->lastRecordingState_ != CE_RECORDING_LIVE;
+                    self->fastPollUntilMs_ = pollFast ? self->fastPollUntilMs_ : 0;
+                    if (self->IsOverlayVisible() && (pollFast || self->lastRecordingState_ != CE_RECORDING_LIVE)) {
                         self->SyncFromRuntime();
+                        // Force re-arm at the fast cadence while a start is in
+                        // flight, then fall back to the 1 s drawer refresh.
+                        SetTimer(self->overlayHwnd_, kStateRefreshTimerId,
+                                 pollFast && self->lastRecordingState_ != CE_RECORDING_LIVE ? 60 : kStateRefreshMs,
+                                 nullptr);
+                    }
                     return 0;
                 }
                 if (wParam == kOutsideClickTimerId) {

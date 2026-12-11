@@ -352,7 +352,7 @@ int FrontendMain(HINSTANCE hInstance) {
                 case CE_EVENT_RECORDING_FINALIZED: {
                     const char* outPath = raw->data.finalized.output_path ? raw->data.finalized.output_path : "";
                     if (ui)
-                        ui->HandleFinalized(outPath, raw->status == CE_OK);
+                        ui->HandleFinalized(outPath, raw->status == CE_OK, raw->message);
                     break;
                 }
                 case CE_EVENT_SCREENSHOT: {

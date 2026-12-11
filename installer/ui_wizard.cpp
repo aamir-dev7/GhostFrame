@@ -97,10 +97,11 @@ bool IsOptionId(int id) {
 void ApplyOptionChecks(Wizard& wizard) {
     for (const OptionRow& row : kOptionRows) {
         HWND control = wizard.*row.control;
-        const bool required = row.bit == kOptAutostart;
+        // Autostart is required (locked on) unless the caller explicitly opted out with --no-autostart.
+        const bool required = row.bit == kOptAutostart && !(wizard.overrideOff & kOptAutostart);
         SetChecked(control, required || (wizard.options & row.bit) != 0);
-        if (required)
-            EnableWindow(control, FALSE);
+        if (row.bit == kOptAutostart)
+            EnableWindow(control, !required);
     }
 }
 
@@ -221,6 +222,7 @@ DWORD WINAPI WorkerThread(LPVOID parameter) {
         InstallRequest request;
         request.directory = wizard.directory;
         request.options = wizard.options;
+        request.optionsOff = wizard.overrideOff;
         request.filesOnly = wizard.filesOnly;
         request.closeTimeoutSeconds = wizard.closeTimeoutSeconds;
         wizard.installResult = RunInstall(*wizard.payload, request, progress);
@@ -291,7 +293,8 @@ void GoNext(Wizard& wizard) {
             if (Checked(wizard.*row.control))
                 options |= row.bit;
         }
-        options |= kOptAutostart;
+        if (!(wizard.overrideOff & kOptAutostart))
+            options |= kOptAutostart;
         wizard.options = options;
         StartWork(wizard);
         return;

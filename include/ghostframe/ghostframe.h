@@ -286,6 +286,8 @@ CE_API ce_status_t ce_enumerate_monitors(ce_monitor_info_t* items, uint32_t item
 #define CE_GAME_FLAG_ACTIVE_CAPTURE (1u << 4)
 #define CE_GAME_FLAG_FULLSCREEN     (1u << 5)
 #define CE_GAME_FLAG_SELECTED       (1u << 6)
+#define CE_GAME_FLAG_WINDOW         (1u << 7)
+#define CE_GAME_FLAG_FOREGROUND     (1u << 8)
 
 typedef struct ce_game_info {
     uint32_t struct_size;
@@ -302,6 +304,8 @@ CE_API ce_status_t ce_games_query(ce_runtime_t* runtime, ce_game_info_t* items, 
 CE_API ce_status_t ce_games_add_manual(ce_runtime_t* runtime, const char* exe_name_or_path, ce_request_t* out);
 CE_API ce_status_t ce_games_remove_manual(ce_runtime_t* runtime, const char* exe_name, ce_request_t* out);
 CE_API ce_status_t ce_games_select_target(ce_runtime_t* runtime, const char* exe_name, uint32_t pid, ce_request_t* out);
+CE_API ce_status_t ce_processes_query(ce_runtime_t* runtime, ce_game_info_t* items, uint32_t item_size,
+                                      uint32_t capacity, uint32_t* count);
 
 CE_API int32_t ce_role_host_main(void);
 

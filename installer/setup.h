@@ -200,6 +200,9 @@ ExistingInstall ReadExistingInstall(const std::wstring& candidateDirectory);
 struct InstallRequest {
     std::wstring directory;
     uint32_t options = 0;
+    // Options the caller explicitly turned off (e.g. --no-autostart); the
+    // required-autostart default must not override these.
+    uint32_t optionsOff = 0;
     // Testing: only the file transaction and config.ini handling run.
     bool filesOnly = false;
     unsigned closeTimeoutSeconds = 30;

@@ -8,6 +8,7 @@
 #include "runtime/inject/game_detection.h"
 
 #include <objbase.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <cctype>
@@ -18,6 +19,17 @@
 namespace ce::engine {
 namespace {
 thread_local Engine* t_engine = nullptr;
+
+std::string LowerAsciiCopy(std::string value) {
+    for (char& ch : value)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return value;
+}
+
+std::string ExeLeafLower(std::string_view path) {
+    const size_t slash = path.find_last_of("\\/");
+    return LowerAsciiCopy(std::string(slash == std::string_view::npos ? path : path.substr(slash + 1)));
+}
 
 constexpr int64_t kLoopSummaryWindowUs = 60'000'000;
 constexpr int64_t kSlowIterationUs = 100'000;
@@ -59,23 +71,36 @@ const char* ReasonOr(const std::string& text, const char* fallback) {
 // Event text room for one RECORDING_FINALIZED: the output path (eight MAX_PATH names, UTF-8) plus the message.
 constexpr size_t kFinalizedTextBytes = 512 + 8 * MAX_PATH * 3;
 
-// What one finalization says in its event. The views point into the finalization, which outlives the push.
+// What one finalization says in its event. The path view points into the finalization, which outlives the push;
+// the message is owned here because a degraded save composes its text.
 struct FinalizationText {
     ce_status_t status = CE_OK;
     std::string_view path;
-    std::string_view message;
+    std::string message;
 };
 
 FinalizationText FinalizationOutcome(const ce::media_result::Resolution& resolution) {
     using ce::media_result::Status;
     const ce::media_result::Result& result = resolution.result;
     switch (result.status) {
-        case Status::kSaved:
+        case Status::kSaved: {
             if (result.flags & ce::media_result::kFlagLiveStream)
                 return {CE_OK, {}, "live stream: no file"};
             if (result.paths.empty())
                 return {CE_OK, {}, "output path not reported"};
-            return {CE_OK, result.paths.front(), {}};
+            // A degraded save still produced a file, but silently dropping the
+            // loss flags made it look clean. Say what was lost; keep CE_OK so a
+            // usable recording does not trigger helper recovery.
+            std::string message;
+            if (result.flags & ce::media_result::kFlagVideoDegraded)
+                message += "some video frames were dropped";
+            if (result.flags & ce::media_result::kFlagAudioDegraded) {
+                if (!message.empty())
+                    message += "; ";
+                message += "some audio was dropped";
+            }
+            return {CE_OK, result.paths.front(), std::move(message)};
+        }
         case Status::kCanceled:
             return {CE_OK, {}, "canceled"};
         case Status::kFailed:
@@ -486,6 +511,7 @@ ce_status_t Engine::Execute(const Command& command, std::string& message, ce::ru
                 message = "could not save Capture.mode";
                 return result.status == ce::runtime::CommitStatus::IoError ? CE_E_IO : CE_E_SETTINGS;
             }
+            explicitTargetSelection_ = false;
             if (mode == "desktop") {
                 selectedTargetPid_ = 0;
                 selectedTargetExe_.clear();
@@ -510,12 +536,17 @@ ce_status_t Engine::Execute(const Command& command, std::string& message, ce::ru
                     exe = exe.substr(slash + 1);
             }
             if (exe.empty() && pid == 0) {
+                // Clear the single selection (game + desktop window keys) so
+                // the recorder falls back to its mode default.
+                explicitTargetSelection_ = false;
                 selectedTargetPid_ = 0;
                 selectedTargetExe_.clear();
-                const ce::runtime::CommitResult result =
-                    parts_.settings->CommitLatest({{"Capture", "target_process", std::string()}}, replaced);
+                const ce::runtime::CommitResult result = parts_.settings->CommitLatest(
+                    {{"Capture", "target_process", std::string()},
+                     {"Capture", "window_target_process", std::string()}},
+                    replaced);
                 if (result.status != ce::runtime::CommitStatus::Committed) {
-                    message = "could not clear Capture.target_process";
+                    message = "could not clear the capture target";
                     return CE_E_IO;
                 }
                 std::optional<AppConfig> ignored;
@@ -525,10 +556,16 @@ ce_status_t Engine::Execute(const Command& command, std::string& message, ce::ru
             }
             selectedTargetExe_ = exe;
             selectedTargetPid_ = pid;
+            explicitTargetSelection_ = true;
+            // The same picker selection is stored under the key for the active
+            // recorder: Game mode owns target_process, Desktop mode owns
+            // window_target_process (window-only capture). They never cross.
+            const bool desktopMode = parts_.settings->Current().captureMode != "game";
             const ce::runtime::CommitResult result =
-                parts_.settings->CommitLatest({{"Capture", "target_process", exe}}, replaced);
+                parts_.settings->CommitLatest(
+                    {{ "Capture", desktopMode ? "window_target_process" : "target_process", exe }}, replaced);
             if (result.status != ce::runtime::CommitStatus::Committed) {
-                message = "could not save Capture.target_process";
+                message = "could not save the capture target";
                 return result.status == ce::runtime::CommitStatus::IoError ? CE_E_IO : CE_E_SETTINGS;
             }
             std::optional<AppConfig> ignored;
@@ -557,6 +594,23 @@ ce_status_t Engine::RunRecordingCommand(const Command& command, std::string& mes
             message = "No running target game selected in Game Mode";
             LogWarn("[Controller] Refused recording start in Game Mode: no running target game");
             return CE_E_NOT_FOUND;
+        }
+    }
+    if (startingVideo && parts_.settings->Current().captureMode != "game") {
+        // Desktop window-only recording must never silently degrade into
+        // full-monitor capture: if the selected window app is not running,
+        // refuse to start and say so.
+        const std::string windowExe = parts_.settings->Current().captureWindowTargetProcess;
+        if (!windowExe.empty()) {
+            std::optional<AppConfig> ignored;
+            SyncGameModeTarget(false, ignored);
+            if (selectedTargetPid_ == 0) {
+                message = "Selected window app is not running: " + windowExe +
+                          " (full-screen recording was NOT started)";
+                LogWarn("[Controller] Refused recording start in Desktop window mode: %s not running",
+                        windowExe.c_str());
+                return CE_E_NOT_FOUND;
+            }
         }
     }
     if (stopping && before.requested) {
@@ -590,15 +644,41 @@ ce_status_t Engine::RunRecordingCommand(const Command& command, std::string& mes
             const auto outcome = recording_->Toggle(IntentOf(command.mode), ReasonOr(command.text, "client toggle"));
             if (outcome == ce::controller::CommandOutcome::Accepted)
                 return CE_OK;
-            message = stopping ? "a helper did not acknowledge the stop" : "recording did not start";
-            return stopping ? CE_E_IPC : CE_E_PROCESS;
+            if (stopping) {
+                message = "a helper did not acknowledge the stop";
+                return CE_E_IPC;
+            }
+            // A start rejected up front never becomes a recording, so say why
+            // instead of leaving the caller to guess at a generic failure.
+            const ce::controller::RecordingSnapshot after = recording_->Snapshot();
+            message = after.requested ? "recording start was refused by the media helper"
+                                      : "no capture target could be armed for this recording";
+            return CE_E_PROCESS;
         }
     }
+}
+
+void Engine::ExpireStalledRecordingStart() {
+    // A start request that never reaches live used to sit in CE_RECORDING_STARTING
+    // forever, so the UI showed "Starting" with no way out and every later click
+    // was swallowed. Fail it loudly instead: stop the half-started helpers and
+    // publish a failure the UI can surface.
+    static constexpr uint32_t kStartDeadlineMs = 5000;
+    uint64_t pendingMs = 0;
+    if (!recording_->TakeStartTimeout(kStartDeadlineMs, pendingMs))
+        return;
+    const ce::controller::RecordingSnapshot snapshot = recording_->Snapshot();
+    LogError("[Controller] Recording start stalled: never reached live within %llu ms (request=%llu); aborting",
+             static_cast<unsigned long long>(pendingMs), static_cast<unsigned long long>(snapshot.request));
+    (void)recording_->AbortStalledStart("recording start timed out");
+    pendingFailure_ = static_cast<uint32_t>(CE_E_TIMEOUT);
+    PublishRecordingState();
 }
 
 void Engine::ServiceOnce(int64_t& healthUs, int64_t& configUs) {
     const int64_t startUs = clock_.nowUs();
     recording_->Reconcile(std::nullopt);
+    ExpireStalledRecordingStart();
     ReportHelpers();
     if (hotkeys_)
         hotkeys_->ReportDiagnostics();
@@ -624,7 +704,12 @@ void Engine::ServiceOnce(int64_t& healthUs, int64_t& configUs) {
             ApplySettings(*targetReplaced, CE_SETTINGS_SOURCE_API);
         else if (selectedTargetPid_ != prevPid || selectedTargetExe_ != prevExe)
             PublishReadiness();
-    } else if (parts_.settings->Current().captureMode != "game" && lastPublishedCaptureMode_ != 0) {
+    } else if (parts_.settings->Current().captureMode != "game" &&
+               ((clock_.nowMs() - lastTargetScanMs_ >= 300 &&
+                 !parts_.settings->Current().captureWindowTargetProcess.empty()) ||
+                lastPublishedCaptureMode_ != 0)) {
+        if (clock_.nowMs() - lastTargetScanMs_ >= 300)
+            lastTargetScanMs_ = clock_.nowMs();
         std::optional<AppConfig> ignored;
         SyncGameModeTarget(false, ignored);
     }
@@ -820,10 +905,15 @@ void Engine::PublishReadiness() {
     ReadinessSnapshot next;
     next.encoderName = telemetry.encoderName;
     next.captureMode = cfg.captureMode;
-    if (cfg.captureMode == "game") {
-        next.targetExe = !selectedTargetExe_.empty() ? selectedTargetExe_ : cfg.captureTargetProcess;
-        next.targetPid = selectedTargetPid_;
-    }
+    // Both modes must report their selected target: the drawer's live preview
+    // gates on target_pid, and Desktop window-only selection lives in
+    // captureWindowTargetProcess — without this branch the preview never
+    // appeared for window/app recordings (pid was always 0).
+    next.targetExe = !selectedTargetExe_.empty()
+                         ? selectedTargetExe_
+                         : (cfg.captureMode == "game" ? cfg.captureTargetProcess
+                                                      : cfg.captureWindowTargetProcess);
+    next.targetPid = selectedTargetPid_;
 
     if (rtState == CE_RUNTIME_FAILED) {
         next.state = CE_READINESS_ERROR;
@@ -896,14 +986,87 @@ bool IsTargetProcessRunningAndMatches(uint32_t pid, const std::string& expectedE
         return false;
     return _stricmp(identity.imageName.c_str(), expectedExe.c_str()) == 0;
 }
+
+// Lightweight pid-by-exe lookup (toolhelp snapshot). Prefers pidHint when it
+// still names expectedExe (avoids picking a different instance).
+uint32_t FindProcessPidByExeName(const std::string& expectedExe, uint32_t pidHint = 0) {
+    if (pidHint != 0 && IsTargetProcessRunningAndMatches(pidHint, expectedExe))
+        return pidHint;
+    if (expectedExe.empty())
+        return 0;
+    const std::string want = ExeLeafLower(expectedExe);
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE)
+        return 0;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    uint32_t found = 0;
+    if (Process32FirstW(snapshot, &entry)) {
+        do {
+            if (ExeLeafLower(ce::utf8::FromWide(entry.szExeFile)) == want) {
+                found = entry.th32ProcessID;
+                break;
+            }
+        } while (Process32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    return found;
+}
 }  // namespace
 
 void Engine::SyncGameModeTarget(bool persistAutoPick, std::optional<AppConfig>& replaced) {
     const AppConfig& config = parts_.settings->Current();
     const uint32_t desiredMode = (config.captureMode == "game") ? 1u : 0u;
+    // Manually added games still act as foreground-follow candidates, so the
+    // recorder can pick one up even when detection does not recognise it.
+    std::vector<std::string> pinnedLower;
+    for (const auto& entry : config.manualWhitelist) {
+        if (!entry.HasProcess())
+            continue;
+        const std::string leaf = ExeLeafLower(entry.pattern);
+        if (!leaf.empty() && std::find(pinnedLower.begin(), pinnedLower.end(), leaf) == pinnedLower.end())
+            pinnedLower.push_back(leaf);
+    }
+    const auto isPinnedExe = [&](const std::string& exe) {
+        const std::string leaf = ExeLeafLower(exe);
+        return std::find(pinnedLower.begin(), pinnedLower.end(), leaf) != pinnedLower.end();
+    };
+
     if (desiredMode == 0) {
-        selectedTargetPid_ = 0;
-        selectedTargetExe_.clear();
+        // Desktop mode with a selected window records ONLY that window. With
+        // no window target this stays plain full-monitor desktop capture
+        // (selectedTarget stays empty).
+        const std::string windowExe = config.captureWindowTargetProcess;
+        if (windowExe.empty()) {
+            selectedTargetPid_ = 0;
+            selectedTargetExe_.clear();
+        } else {
+            uint32_t resolvedPid = 0;
+            std::string resolvedExe = windowExe;
+            bool resolvedForeground = false;
+            const uint32_t fgPid = ce::runtime::QueryForegroundProcessPid();
+            if (fgPid != 0 && !explicitTargetSelection_) {
+                const ce::process::ProcessIdentityResult fgIdentity =
+                    ce::process::QueryProcessIdentity(fgPid);
+                if (!fgIdentity.imageName.empty() &&
+                    ExeLeafLower(fgIdentity.imageName) == ExeLeafLower(windowExe)) {
+                    resolvedPid = fgPid;
+                    resolvedExe = fgIdentity.imageName;
+                    resolvedForeground = true;
+                }
+            }
+            if (!resolvedForeground) {
+                resolvedPid = FindProcessPidByExeName(windowExe, selectedTargetPid_);
+                resolvedExe = windowExe;
+            }
+            const bool changed = resolvedPid != selectedTargetPid_ || resolvedExe != selectedTargetExe_;
+            selectedTargetPid_ = resolvedPid;
+            selectedTargetExe_ = resolvedExe;
+            if (changed && resolvedPid != 0) {
+                LogInfo("[Controller] Desktop window target: %s (pid=%u%s)", selectedTargetExe_.c_str(),
+                        selectedTargetPid_, resolvedForeground ? ", foreground" : "");
+            }
+        }
     } else {
         const std::string configuredExe = config.captureTargetProcess;
         const std::vector<ce_game_info_t> games = ce::runtime::QueryDetectedAndConfiguredGames(config);
@@ -913,10 +1076,23 @@ void Engine::SyncGameModeTarget(bool persistAutoPick, std::optional<AppConfig>& 
                 runningGames.push_back(&game);
         }
 
+        // With manual games configured, only those are follow candidates; if
+        // none of them is running, fall back to every running game.
+        std::vector<const ce_game_info_t*> candidates = runningGames;
+        if (!pinnedLower.empty()) {
+            std::vector<const ce_game_info_t*> pinnedGames;
+            for (const ce_game_info_t* game : runningGames) {
+                if (isPinnedExe(game->exe_name))
+                    pinnedGames.push_back(game);
+            }
+            if (!pinnedGames.empty())
+                candidates = pinnedGames;
+        }
+
         const uint32_t foregroundPid = ce::runtime::QueryForegroundProcessPid();
         const ce_game_info_t* focusedGame = nullptr;
         if (foregroundPid != 0) {
-            for (const ce_game_info_t* game : runningGames) {
+            for (const ce_game_info_t* game : candidates) {
                 if (game->pid == foregroundPid) {
                     focusedGame = game;
                     break;
@@ -926,7 +1102,11 @@ void Engine::SyncGameModeTarget(bool persistAutoPick, std::optional<AppConfig>& 
 
         const ce_game_info_t* matched = nullptr;
         bool currentAlive = false;
-        if (focusedGame) {
+        // An explicit picker selection is locked while its process lives;
+        // foreground-follow (single or multi-pin) resumes when it exits.
+        const bool explicitAlive = explicitTargetSelection_ &&
+                                   IsTargetProcessRunningAndMatches(selectedTargetPid_, selectedTargetExe_);
+        if (focusedGame && !explicitAlive) {
             matched = focusedGame;
         } else {
             currentAlive = IsTargetProcessRunningAndMatches(
@@ -938,7 +1118,7 @@ void Engine::SyncGameModeTarget(bool persistAutoPick, std::optional<AppConfig>& 
                         break;
                     }
                 }
-                if (!matched) {
+                if (!matched && !explicitAlive) {
                     selectedTargetPid_ = 0;
                     selectedTargetExe_.clear();
                     currentAlive = false;

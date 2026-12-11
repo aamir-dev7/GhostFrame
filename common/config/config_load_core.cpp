@@ -47,6 +47,7 @@ void LoadCoreSettings(ConfigReader& reader, AppConfig& config, const std::string
             config.captureMode = "desktop";
         }
         config.captureTargetProcess = Trim(reader.GetStr("Capture", "target_process", ""));
+        config.captureWindowTargetProcess = Trim(reader.GetStr("Capture", "window_target_process", ""));
     }
     {
         const std::string monitorValue = reader.GetStr("Capture", "monitor", "auto");

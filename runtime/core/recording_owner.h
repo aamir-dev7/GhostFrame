@@ -35,6 +35,12 @@ public:
     ce::controller::CommandOutcome Toggle(RecordingStartIntent intent, const char* reason);
     bool Stop(const char* reason);
     void Reconcile(std::optional<ChildReadiness> children);
+    // Deadline watchdog for a start request that never reached live. Returns true
+    // exactly once, when the request has been pending longer than timeoutMs.
+    bool TakeStartTimeout(uint32_t timeoutMs, uint64_t& pendingMs);
+    // Gives up on a stalled start: clears the request and stops whatever helper
+    // started pointing at the abandoned session.
+    bool AbortStalledStart(const char* reason);
     void PrepareDiagnosticIdentity();
     void Shutdown(const char* reason);
 #ifdef CE_UNIT_TESTS
@@ -66,6 +72,7 @@ private:
     const SettingsSource& settings_;
     Clock clock_;
     ce::controller::RecordingSession session_;
+    uint64_t startTimeoutRequest_ = 0;
 };
 
 }

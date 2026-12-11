@@ -28,6 +28,10 @@ bool RecordingOwner::Stop(const char* reason) {
     return session_.Stop(reason, clock_.nowMs()) == CommandOutcome::Accepted;
 }
 
+bool RecordingOwner::AbortStalledStart(const char* reason) {
+    return Stop(reason);
+}
+
 void RecordingOwner::Reconcile(std::optional<ChildReadiness> children) {
     if (!session_.Snapshot().requested)
         return;
@@ -45,6 +49,20 @@ void RecordingOwner::Reconcile(std::optional<ChildReadiness> children) {
         observation.injectAvailable = children->inject;
     }
     session_.Observe(observation);
+}
+
+bool RecordingOwner::TakeStartTimeout(uint32_t timeoutMs, uint64_t& pendingMs) {
+    pendingMs = 0;
+    const ce::controller::RecordingSnapshot snapshot = session_.Snapshot();
+    if (!snapshot.requested || snapshot.observedLive || snapshot.pendingSince == 0 ||
+        snapshot.request == startTimeoutRequest_)
+        return false;
+    const uint64_t now = clock_.nowMs();
+    if (now < snapshot.pendingSince || now - snapshot.pendingSince < timeoutMs)
+        return false;
+    startTimeoutRequest_ = snapshot.request;
+    pendingMs = now - snapshot.pendingSince;
+    return true;
 }
 
 void RecordingOwner::PrepareDiagnosticIdentity() {

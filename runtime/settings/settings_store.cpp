@@ -105,6 +105,57 @@ bool WriteBytes(const std::wstring& path, std::string_view text) {
     return ok;
 }
 
+// Rewrites an existing file in place. Setup grants Users Modify on config.ini
+// itself but not create rights in an install folder under Program Files, so
+// the sibling temp file the atomic path needs cannot be created there; an
+// in-place rewrite (which needs only the file rights setup granted) is the
+// fallback. It is not crash-atomic, so it is used only when the temp path is
+// unavailable; a torn write is read back by PublishCommit and the loader
+// falls back to defaults rather than applying a half-written file.
+bool WriteBytesInPlace(const std::wstring& path, std::string_view text, DWORD* error) {
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        if (error)
+            *error = GetLastError();
+        return false;
+    }
+    bool ok = true;
+    size_t done = 0;
+    while (ok && done < text.size()) {
+        const DWORD want = static_cast<DWORD>(std::min(text.size() - done, kIoChunkBytes));
+        DWORD wrote = 0;
+        ok = WriteFile(file, text.data() + done, want, &wrote, nullptr) != FALSE && wrote == want;
+        done += wrote;
+    }
+    ok = ok && SetEndOfFile(file) != FALSE;
+    ok = (FlushFileBuffers(file) != FALSE) && ok;
+    const bool closed = CloseHandle(file) != FALSE;
+    if (error)
+        *error = (ok && closed) ? ERROR_SUCCESS : GetLastError();
+    return ok && closed;
+}
+
+bool ReplaceConfigContents(const std::wstring& tempPath, const std::wstring& path, std::string_view text,
+                           DWORD* error) {
+    DWORD firstError = ERROR_SUCCESS;
+    if (WriteBytes(tempPath, text)) {
+        if (MoveFileExW(tempPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            return true;
+        firstError = GetLastError();
+    } else {
+        firstError = GetLastError();
+    }
+    DeleteFileW(tempPath.c_str());
+    DWORD fallbackError = ERROR_SUCCESS;
+    if (WriteBytesInPlace(path, text, &fallbackError))
+        return true;
+    if (error)
+        *error = fallbackError != ERROR_SUCCESS ? fallbackError : firstError;
+    return false;
+}
+
 std::string ToAnsiPath(const std::wstring& path, bool& usable) {
     usable = false;
     if (path.empty())
@@ -799,15 +850,8 @@ public:
         }
 
         const std::wstring temp = files_.TempPath();
-        bool replaced = WriteBytes(temp, text);
-        DWORD error = replaced ? ERROR_SUCCESS : GetLastError();
-        if (replaced &&
-            !MoveFileExW(temp.c_str(), files_.Path().c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            replaced = false;
-            error = GetLastError();
-        }
-        if (!replaced) {
-            DeleteFileW(temp.c_str());
+        DWORD error = ERROR_SUCCESS;
+        if (!ReplaceConfigContents(temp, files_.Path(), text, &error)) {
             AddError(result.diagnostics, ConfigDiagnosticKind::kNotice, "", "",
                      "config.ini could not be replaced (Windows error " + std::to_string(error) + ")");
             result.status = CommitStatus::IoError;
@@ -893,15 +937,8 @@ private:
 
         const std::string& text = candidate.text;
         const std::wstring temp = files_.TempPath();
-        bool replaced = WriteBytes(temp, text);
-        DWORD error = replaced ? ERROR_SUCCESS : GetLastError();
-        if (replaced &&
-            !MoveFileExW(temp.c_str(), files_.Path().c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            replaced = false;
-            error = GetLastError();
-        }
-        if (!replaced) {
-            DeleteFileW(temp.c_str());
+        DWORD error = ERROR_SUCCESS;
+        if (!ReplaceConfigContents(temp, files_.Path(), text, &error)) {
             AddError(result.diagnostics, ConfigDiagnosticKind::kNotice, "", "",
                      "config.ini could not be replaced (Windows error " + std::to_string(error) + ")");
             return CommitStatus::IoError;

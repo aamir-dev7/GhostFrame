@@ -97,7 +97,10 @@ inline bool ShouldUseWgcCfrStartupSyncBarrier(bool useScreenGrab, bool useVfr, i
 }
 
 inline int64_t GetWgcCfrStartupPreLiveDelayTicks(int64_t targetIntervalTicks) {
-    return targetIntervalTicks > 0 ? (targetIntervalTicks * 24) : 0;
+    // Two frames is all the capture needs to have a steady cadence before the
+    // first encoded frame; the barrier drops everything before it, so waiting
+    // for 24 frames bought nothing but a ~2 s "Starting" delay at 100 Hz.
+    return targetIntervalTicks > 0 ? (targetIntervalTicks * 2) : 0;
 }
 
 inline uint32_t GetWgcFrameCountForDurationMs(uint32_t fps, uint32_t durationMs) {

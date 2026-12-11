@@ -17,6 +17,17 @@ mode=desktop
 ; Target game executable name when mode=game (for example: game.exe). Empty
 ; auto-selects when a single running game is detected.
 target_process=
+; Desktop-mode window-only target (managed by the process picker in the
+; drawer). When set, mode=desktop records ONLY this process's window via WGC
+; window capture; the full monitor is never captured as a fallback, and
+; recording refuses to start while the app is not running.
+window_target_process=
+; Multi-target pins, semicolon-separated exe names (managed by the picker's
+; Pin buttons). In game mode the recorder follows the foreground pinned game;
+; in desktop window mode it follows the foreground pinned window. An explicit
+; single selection (target_process / window_target_process) stays locked
+; while that process runs.
+target_processes=
 
 ; Choose how video is captured: auto, inject, wgc, or dxgi_dup.
 ; auto follows the application profiles at the end of this file. Applications
@@ -479,8 +490,10 @@ backend=auto
 ; remain the display toggles.
 ; A metric the driver cannot read is reported as unavailable, not as zero: CPU
 ; temperature, package power and core clock need the PawnIO kernel driver and
-; stay blank unless the elevation service is installed (tray menu) or
-; GhostFrame runs as administrator.
+; the LibreHardwareMonitor bridge, neither of which is included in this build,
+; so those values stay blank. Installing the elevation service or running as
+; administrator does not enable them. GPU temperature and clocks are read
+; natively from the driver and do work.
 cpu_temperature=auto
 gpu_temperature=auto
 cpu_package_power=auto
@@ -756,8 +769,10 @@ screen_grab_queue_compensation=true
 mic_capture_latency_ms=0
 
 [Logging]
-; off, error, warn, info, debug, or trace. trace also writes the most diagnostic data.
-log_level=trace
+; off, error, warn, info, debug, or trace. trace also writes the most diagnostic data
+; and costs per-frame formatting/IO inside games; info is the lightweight
+; default. Set trace only while investigating a problem (support may ask for it).
+log_level=info
 ; Optional subfolder below logs for crash dumps. Empty puts dumps directly in logs.
 ; Absolute paths and .. are ignored here.
 crash_dump_dir=

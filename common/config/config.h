@@ -300,10 +300,14 @@ struct HardwareSensorsConfig {
 
 struct AppConfig {
     bool debugLogging = true;
-    LogLevel logLevel = LogLevel::Trace;
+    LogLevel logLevel = LogLevel::Info;
     std::string captureMethod;
     std::string captureMode = "desktop";
     std::string captureTargetProcess;
+    // Desktop-mode window-only recording: when set, Desktop mode records only
+    // this process's window (WGC window capture), never the full monitor.
+    // Game mode uses captureTargetProcess instead; the two never mix.
+    std::string captureWindowTargetProcess;
     std::string captureMonitor = "auto";
     bool blackWhenNoFullscreenFocus = false;
     bool autoFullscreenPrefersDxgiDup = true;

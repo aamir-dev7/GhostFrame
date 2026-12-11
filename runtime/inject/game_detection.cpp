@@ -440,7 +440,10 @@ std::vector<ce_game_info_t> QueryDetectedAndConfiguredGames(const AppConfig& con
             IsKnownNonGameApplication(identityResult.imageName, identityResult.imagePath);
         const bool excluded = IsExcludedNonGameProcess(identityResult.imageName) ||
                               IsExcludedSystemPath(identityResult.imagePath);
-        if (knownNonGameApplication || (excluded && !isWhitelisted))
+        // An explicit user choice (manual list, profile, whitelist, or the
+        // selected target) always wins over the heuristic exclusions; the
+        // known-non-game list only suppresses auto-detection.
+        if (!isWhitelisted && !selectedTargetPid && (knownNonGameApplication || excluded))
             continue;
 
         const ModuleProbeResult probe = ProbeProcessModules(pid);
@@ -578,6 +581,127 @@ uint32_t QueryForegroundProcessPid() {
     DWORD pid = 0;
     GetWindowThreadProcessId(fg, &pid);
     return static_cast<uint32_t>(pid);
+}
+
+std::vector<ce_game_info_t> QueryWindowProcesses(const AppConfig& config) {
+    std::unordered_map<DWORD, WindowCandidate> windowsByPid;
+    EnumWindows(EnumGameWindowsProc, reinterpret_cast<LPARAM>(&windowsByPid));
+
+    const LiveCaptureTelemetry telemetry = ReadLiveCaptureTelemetry();
+    const uint32_t foregroundPid = QueryForegroundProcessPid();
+    const bool gameModeActive = (config.captureMode == "game") || (telemetry.desiredCaptureMode == 1);
+    const std::string selectedExe = gameModeActive
+        ? (!telemetry.targetGameExe.empty() ? telemetry.targetGameExe : config.captureTargetProcess)
+        : config.captureWindowTargetProcess;
+
+    std::vector<ce_game_info_t> results;
+    std::unordered_map<std::string, size_t> indexByExeLower;
+    std::unordered_map<std::string, LONG> areaByExeLower;
+    for (const auto& [pid, win] : windowsByPid) {
+        const ce::process::ProcessIdentityResult identityResult = ce::process::QueryProcessIdentity(pid);
+        if (identityResult.imageName.empty())
+            continue;
+        if (IsExcludedSystemPath(identityResult.imagePath))
+            continue;
+
+        const ProcessTargetIdentity identity{identityResult.imageName, identityResult.imagePath};
+        const bool isManual = MatchesEntryList(config.manualWhitelist, identity);
+        const bool isProfile =
+            FindApplicationProfileForProcessIdentity(config.applicationProfiles, identity) != nullptr;
+        const bool isWhitelisted =
+            isManual || isProfile || MatchesEntryList(config.gameWhitelist, identity) ||
+            MatchesEntryList(config.overlayWhitelist, identity);
+        const bool knownNonGame =
+            IsKnownNonGameApplication(identityResult.imageName, identityResult.imagePath) ||
+            IsExcludedNonGameProcess(identityResult.imageName);
+
+        const ModuleProbeResult probe = ProbeProcessModules(pid);
+        const bool shippedGameName = IsLikelyShippedGameExecutable(identityResult.imageName);
+        const bool recognizedGame = probe.hasHookDll || probe.hasStrongGameSignal || shippedGameName;
+        const bool fullscreen3d = probe.has3dApi && win.fullscreen;
+        // CE_GAME_FLAG_DETECTED means "treat as a game target" for the picker;
+        // plain desktop apps stay window-only rows (no DETECTED bit).
+        const bool gameLike = isWhitelisted ||
+                              (!knownNonGame &&
+                               (recognizedGame || fullscreen3d || (probe.accessDenied && win.fullscreen) ||
+                                pid == telemetry.hookedPid || pid == telemetry.screenGrabPid));
+
+        ce_game_info_t info{};
+        info.struct_size = sizeof(info);
+        info.pid = pid;
+        info.flags = CE_GAME_FLAG_WINDOW;
+        if (gameLike)
+            info.flags |= CE_GAME_FLAG_DETECTED;
+        if (isManual)
+            info.flags |= CE_GAME_FLAG_MANUAL;
+        if (isProfile)
+            info.flags |= CE_GAME_FLAG_PROFILE;
+        if (win.fullscreen)
+            info.flags |= CE_GAME_FLAG_FULLSCREEN;
+        if (pid == foregroundPid)
+            info.flags |= CE_GAME_FLAG_FOREGROUND;
+        if (probe.hasHookDll || pid == telemetry.hookedPid)
+            info.flags |= CE_GAME_FLAG_HOOKED;
+        if ((pid == telemetry.hookedPid && telemetry.injectActive) ||
+            (pid == telemetry.screenGrabPid && telemetry.screenGrabActive)) {
+            info.flags |= CE_GAME_FLAG_ACTIVE_CAPTURE;
+        }
+        const bool pidSelected = gameModeActive ? (pid == telemetry.targetGamePid)
+                                                : (pid == telemetry.targetGamePid && telemetry.targetGamePid != 0);
+        const bool exeSelected =
+            !selectedExe.empty() && AsciiLower(identityResult.imageName) == AsciiLower(selectedExe);
+        if ((gameModeActive && (pidSelected || (telemetry.targetGamePid == 0 && exeSelected))) ||
+            (!gameModeActive && exeSelected)) {
+            info.flags |= CE_GAME_FLAG_SELECTED;
+        }
+
+        CopyTruncatedUtf8(identityResult.imageName, info.exe_name, sizeof(info.exe_name));
+        CopyTruncatedUtf8(!win.title.empty() ? win.title : identityResult.imageName, info.display_name,
+                          sizeof(info.display_name));
+        CopyTruncatedUtf8(probe.graphicsApi, info.graphics_api, sizeof(info.graphics_api));
+        CopyTruncatedUtf8(ResolveCaptureModeLabel(config, identity, win.fullscreen), info.capture_mode,
+                          sizeof(info.capture_mode));
+
+        const std::string key = AsciiLower(identityResult.imageName);
+        if (auto existingIt = indexByExeLower.find(key); existingIt != indexByExeLower.end()) {
+            ce_game_info_t& existing = results[existingIt->second];
+            const LONG prevArea = areaByExeLower[key];
+            existing.flags |= info.flags & CE_GAME_FLAG_DETECTED;
+            const bool preferNew = (info.flags & CE_GAME_FLAG_FOREGROUND) != 0 ||
+                                   ((info.flags & CE_GAME_FLAG_ACTIVE_CAPTURE) != 0 &&
+                                    (existing.flags & CE_GAME_FLAG_ACTIVE_CAPTURE) == 0) ||
+                                   ((info.flags & CE_GAME_FLAG_FULLSCREEN) != 0 &&
+                                    (existing.flags & CE_GAME_FLAG_FULLSCREEN) == 0) ||
+                                   (win.area > prevArea &&
+                                    (existing.flags & (CE_GAME_FLAG_FOREGROUND | CE_GAME_FLAG_ACTIVE_CAPTURE)) == 0);
+            if (preferNew) {
+                const uint32_t merged = existing.flags | info.flags;
+                existing = info;
+                existing.flags = merged;
+                areaByExeLower[key] = win.area;
+            }
+        } else {
+            indexByExeLower.emplace(key, results.size());
+            areaByExeLower.emplace(key, win.area);
+            results.push_back(info);
+        }
+    }
+
+    std::sort(results.begin(), results.end(), [](const ce_game_info_t& a, const ce_game_info_t& b) {
+        const auto rank = [](const ce_game_info_t& p) {
+            if ((p.flags & CE_GAME_FLAG_ACTIVE_CAPTURE) != 0) return 0;
+            if ((p.flags & CE_GAME_FLAG_SELECTED) != 0) return 1;
+            if ((p.flags & CE_GAME_FLAG_FOREGROUND) != 0) return 2;
+            if ((p.flags & CE_GAME_FLAG_DETECTED) != 0) return 3;
+            return 4;
+        };
+        const int ra = rank(a);
+        const int rb = rank(b);
+        if (ra != rb)
+            return ra < rb;
+        return AsciiLower(a.exe_name) < AsciiLower(b.exe_name);
+    });
+    return results;
 }
 
 }

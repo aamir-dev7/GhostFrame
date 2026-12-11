@@ -449,6 +449,47 @@ inline std::wstring GetSideOverlayHtml() {
     padding: 11px; text-align: center; font-size: 11px; color: var(--muted);
     background: rgba(20, 23, 32, 0.55); border: 1px dashed var(--line-hi); border-radius: var(--r-md);
   }
+  .target-preview { border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; background: #000; }
+  .target-preview img { width: 100%; height: 150px; object-fit: cover; display: none; }
+  .target-preview-txt { padding: 10px 11px; font-size: 11px; color: var(--muted); line-height: 1.45; }
+  .hint-note { font-size: 10.5px; color: var(--muted); line-height: 1.5; padding: 2px 2px 0; }
+  .target-thumb { width: 74px; height: 42px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line-hi); flex-shrink: 0; display: none; background: #000; }
+  .item-row.is-selected { border-color: var(--accent-line); }
+  /* Process list rows: real shell icon + plain exe name, like Task Manager. */
+  .proc-row { align-items: center; gap: 8px; }
+  .proc-icon { width: 16px; height: 16px; object-fit: contain; flex-shrink: 0; image-rendering: auto; }
+  .proc-name { flex: 1; min-width: 0; font-size: 11.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .target-card-icon { width: 18px; height: 18px; object-fit: contain; flex-shrink: 0; }
+  .select-proc-row {
+    display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 11px; cursor: pointer;
+    font: inherit; font-size: 12px; font-weight: 600; color: var(--text);
+    background: linear-gradient(180deg, rgba(24, 27, 37, 0.9) 0%, rgba(17, 19, 27, 0.96) 100%);
+    border: 1px solid var(--line-hi); border-radius: var(--r-md);
+  }
+  .select-proc-cur { flex: 1; min-width: 0; text-align: right; font-weight: 500; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .select-proc-arrow { color: var(--muted); font-size: 10px; flex-shrink: 0; }
+  .select-proc { position: relative; }
+  /* Cheat-Engine-style popup: floats over the content below instead of
+     pushing the layout down when it opens. */
+  .process-expand {
+    position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 60;
+    display: flex; flex-direction: column; gap: 6px;
+    max-height: 330px; overflow-y: auto;
+    padding: 8px; background: #12141c;
+    border: 1px solid var(--line-hi); border-radius: var(--r-md);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
+  }
+  .item-row.clickable { cursor: pointer; }
+  .item-row.clickable:hover { border-color: var(--accent-line); }
+  .target-card {
+    display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+    background: linear-gradient(180deg, rgba(24, 27, 37, 0.9) 0%, rgba(17, 19, 27, 0.96) 100%);
+    border: 1px solid var(--accent-line); border-radius: var(--r-md);
+  }
+  .target-card-img { width: 112px; height: 63px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line-hi); background: #000; flex-shrink: 0; display: none; }
+  .target-card-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+  .target-card-name { font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 
   /* Recent Recordings */
   .sec-hd-btn {
@@ -611,6 +652,31 @@ inline std::wstring GetSideOverlayHtml() {
         </button>
       </div>
 
+      <div class="select-proc">
+        <button class="select-proc-row" id="selectProcRow" onclick="toggleProcessList()">
+          <span>Select process</span>
+          <span class="select-proc-cur" id="selectProcCurrent">Full desktop</span>
+          <span class="select-proc-arrow" id="selectProcArrow">&#9662;</span>
+        </button>
+        <div class="process-expand" id="processExpand" style="display:none">
+          <div class="item-list" id="processesListMain">
+            <div class="empty-note">No windows found</div>
+          </div>
+          <div class="hint-note">Pick a process to record it.</div>
+          <button class="sec-hd-btn" onclick="send({cmd:'refresh_games'})">Refresh</button>
+        </div>
+      </div>
+
+      <div class="target-card" id="selectedTargetCard" style="display:none">
+        <img class="target-card-icon" id="selectedTargetIcon" alt="" style="display:none" />
+        <img class="target-card-img" id="selectedTargetImg" alt="" />
+        <div class="target-card-info">
+          <div class="target-card-name" id="selectedTargetName"></div>
+        </div>
+        <button class="mini-btn" onclick="toggleProcessList(true)">Change</button>
+        <button class="mini-btn danger" title="Clear selection" onclick="clearTarget()">&times;</button>
+      </div>
+
       <div class="gc-bar" id="activeGameBar" style="display:none">
         <div class="gc-info">
           <div class="gc-title-row"><span class="gc-dot" id="agDot"></span><span id="agText">Waiting for game...</span></div>
@@ -618,7 +684,20 @@ inline std::wstring GetSideOverlayHtml() {
         <button class="mini-btn" onclick="openGamesView()">Games</button>
       </div>
 
-      <div class="sec-hd"><img src="{{CAM}}" /><span>Capture &amp; Quality</span></div>
+      <div class="sec-hd"><img src="{{CAM}}" /><span>Capture &amp; Quality</span><button class="sec-hd-btn" onclick="openQualityView()">Open</button></div>
+
+      <div class="sec-hd"><img src="{{FOLDER}}" /><span>Recent Recordings</span><button class="sec-hd-btn" onclick="send({cmd:'refresh_recordings'})">Refresh</button></div>
+      <div class="rec-list" id="recentList">
+        <div class="empty-note">No recordings yet</div>
+      </div>
+    </div>
+
+    <!-- CAPTURE & QUALITY SUB-VIEW -->
+    <div class="view hidden-right" id="viewQuality">
+      <div class="sub-top">
+        <div class="sub-title">Capture &amp; Quality</div>
+        <button class="mini-btn" onclick="closeQualityView()">&larr; Back</button>
+      </div>
       <div class="rows">
         <div class="s-row">
           <div class="s-left"><img src="{{QUAL}}" /><span>Quality</span></div>
@@ -669,11 +748,7 @@ inline std::wstring GetSideOverlayHtml() {
           </div>
         </div>
       </div>
-
-      <div class="sec-hd"><img src="{{FOLDER}}" /><span>Recent Recordings</span><button class="sec-hd-btn" onclick="send({cmd:'refresh_recordings'})">Refresh</button></div>
-      <div class="rec-list" id="recentList">
-        <div class="empty-note">No recordings yet</div>
-      </div>
+      <div class="hint-note">Beginners: the defaults already give max quality. These settings are for fine-tuning.</div>
     </div>
 
     <!-- GAMES SUB-VIEW -->
@@ -781,6 +856,7 @@ inline std::wstring GetSideOverlayHtml() {
 const send = (obj) => window.chrome?.webview?.postMessage(obj);
 let settingsOpen = false;
 let gamesOpen = false;
+let qualityOpen = false;
 let listeningBtn = null;
 let toastTimer = null;
 let shotHoldTimer = null;
@@ -802,16 +878,18 @@ function cancelListeningHotkey() {
 
 function applyViewClasses() {
   document.getElementById('btnSettingsToggle').classList.toggle('on', settingsOpen);
-  document.getElementById('viewCapture').className = 'view ' + ((settingsOpen || gamesOpen) ? 'hidden-left' : '');
+  const anyOpen = settingsOpen || gamesOpen || qualityOpen;
+  document.getElementById('viewCapture').className = 'view ' + (anyOpen ? 'hidden-left' : '');
   document.getElementById('viewSettings').className = 'view ' + (settingsOpen ? '' : 'hidden-right');
   document.getElementById('viewGames').className = 'view ' + (gamesOpen ? '' : 'hidden-right');
+  document.getElementById('viewQuality').className = 'view ' + (qualityOpen ? '' : 'hidden-right');
 }
 
 function toggleSettingsView() {
   closeAllDd();
   if (settingsOpen) cancelListeningHotkey();
   settingsOpen = !settingsOpen;
-  if (settingsOpen) gamesOpen = false;
+  if (settingsOpen) { gamesOpen = false; qualityOpen = false; }
   applyViewClasses();
 }
 
@@ -820,8 +898,24 @@ function openGamesView() {
   cancelListeningHotkey();
   settingsOpen = false;
   gamesOpen = true;
+  qualityOpen = false;
   applyViewClasses();
   send({ cmd: 'refresh_games' });
+}
+
+function openQualityView() {
+  closeAllDd();
+  cancelListeningHotkey();
+  settingsOpen = false;
+  gamesOpen = false;
+  qualityOpen = true;
+  applyViewClasses();
+}
+
+function closeQualityView() {
+  closeAllDd();
+  qualityOpen = false;
+  applyViewClasses();
 }
 
 function closeGamesView() {
@@ -1005,6 +1099,22 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+let processListOpen = false;
+function toggleProcessList(force) {
+  processListOpen = force === true ? true : (force === false ? false : !processListOpen);
+  const ex = document.getElementById('processExpand');
+  const arrow = document.getElementById('selectProcArrow');
+  if (ex) ex.style.display = processListOpen ? '' : 'none';
+  if (arrow) arrow.innerHTML = processListOpen ? '&#9652;' : '&#9662;';
+  if (processListOpen) send({ cmd: 'refresh_games' });
+}
+function clearTarget() { send({ cmd: 'clear_target' }); }
+document.addEventListener('click', (ev) => {
+  if (!processListOpen) return;
+  if (ev.target.closest && (ev.target.closest('.select-proc') || ev.target.closest('#selectedTargetCard'))) return;
+  toggleProcessList(false);
+});
+
 function setCaptureMode(mode) {
   closeAllDd();
   send({ cmd: 'set_capture_mode', mode });
@@ -1093,6 +1203,80 @@ function renderGamesUi(s) {
         agDot.className = 'gc-dot';
         agText.textContent = s.targetExe ? ('Waiting: ' + s.targetExe) : 'Waiting for game...';
         agBar.title = 'Launch a game or click Games to manage targets';
+      }
+    }
+  }
+
+  // Unified process picker + target preview + target card (shared by both modes)
+  const processes = Array.isArray(s.processes) ? s.processes : [];
+  const procsList = document.getElementById('processesListMain');
+  if (procsList) {
+    procsList.replaceChildren();
+    if (processes.length === 0) {
+      const emptyProc = document.createElement('div');
+      emptyProc.className = 'empty-note';
+      emptyProc.textContent = 'No windows found - launch an app or game, then Scan';
+      procsList.appendChild(emptyProc);
+    } else {
+      processes.forEach((p) => {
+        const row = document.createElement('div');
+        row.className = 'item-row proc-row' + (p.selected ? ' is-selected' : ' clickable');
+        // Real task-manager icon, same shell image the Details tab shows.
+        const icon = document.createElement('img');
+        icon.className = 'proc-icon';
+        icon.alt = '';
+        icon.draggable = false;
+        if (p.icon) icon.src = p.icon;
+        const nm = document.createElement('div');
+        nm.className = 'item-name proc-name';
+        // Process name only, exactly like Task Manager: chatgpt.exe
+        nm.textContent = p.exe || '';
+        row.append(icon, nm);
+        // Cheat-Engine style: clicking the process row itself selects it.
+        const label = p.exe || 'this process';
+        if (p.selected) {
+          row.title = 'Recording target: ' + label;
+        } else {
+          row.title = 'Click to record only ' + label;
+          row.onclick = () => { send({ cmd: 'select_process', exe: p.exe || '', pid: p.pid || 0 }); toggleProcessList(false); };
+        }
+        procsList.appendChild(row);
+      });
+    }
+  }
+
+  const previewUri = s.targetPreview || '';
+  const setPreviewImg = (id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (previewUri) {
+      if (el.getAttribute('data-uri') !== previewUri) { el.src = previewUri; el.setAttribute('data-uri', previewUri); }
+      el.style.display = 'block';
+    } else {
+      el.style.display = 'none';
+      el.removeAttribute('data-uri');
+    }
+  };
+  setPreviewImg('selectedTargetImg');
+
+  // Select-process row value + selected target card with mini preview. The
+  // card only appears when a target is selected and pushes content below it
+  // down; Change reopens the list, x clears the selection.
+  const selLabel = s.targetExe || s.windowTargetExe || '';
+  const selProc = processes.find((p) => p.selected) || null;
+  const curEl = document.getElementById('selectProcCurrent');
+  if (curEl) curEl.textContent = selLabel || (isGameMode ? 'Auto' : 'Full desktop');
+  const card = document.getElementById('selectedTargetCard');
+  const cardName = document.getElementById('selectedTargetName');
+  const cardSub = document.getElementById('selectedTargetSub');
+  const cardIcon = document.getElementById('selectedTargetIcon');
+  if (card && cardName) {
+    card.style.display = selLabel ? 'flex' : 'none';
+    if (selLabel) {
+      cardName.textContent = selLabel;
+      if (cardIcon) {
+        if (selProc && selProc.icon) { cardIcon.src = selProc.icon; cardIcon.style.display = 'block'; }
+        else { cardIcon.removeAttribute('src'); cardIcon.style.display = 'none'; }
       }
     }
   }

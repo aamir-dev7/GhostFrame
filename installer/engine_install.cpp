@@ -177,9 +177,14 @@ void RegisterInstallation(const InstallRequest& request, const std::wstring& dir
 InstallResult RunInstall(PayloadReader& payload, const InstallRequest& request, const ProgressFn& progress) {
     InstallResult result;
     InstallRequest effectiveRequest = request;
-    // Setup.exe installs always register GhostFrame for the signed-in user's
-    // next logon, including updates and silent deployments.
-    effectiveRequest.options |= kOptAutostart;
+    // Setup.exe installs register GhostFrame for the signed-in user's next
+    // logon by default, including updates and silent deployments. An explicit
+    // opt-out (--no-autostart, wizard overrideOff) is honored: unattended
+    // deployments on shared machines must be able to decline autostart.
+    if (!(request.optionsOff & kOptAutostart))
+        effectiveRequest.options |= kOptAutostart;
+    else
+        effectiveRequest.options &= ~static_cast<uint32_t>(kOptAutostart);
     const auto report = [&](int percent, const std::wstring& status) {
         Log("[%d%%] %s", percent, Narrow(status).c_str());
         if (progress)

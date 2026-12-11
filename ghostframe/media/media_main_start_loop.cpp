@@ -243,7 +243,8 @@ void MediaProcessSession::Loop() {
                         prepareCaptureForRecordingStart();
                         publishCurrentReadiness();
                     }
-                } else if (isGameCaptureMode() && targetChanged && currentTargetPid != 0) {
+                } else if ((isGameCaptureMode() || !config.captureWindowTargetProcess.empty()) && targetChanged &&
+                           currentTargetPid != 0) {
                     lastObservedTargetGamePid = currentTargetPid;
                     lastObservedTargetGameExe = currentTargetExe;
                     uint32_t resolvedPid = 0;
@@ -251,14 +252,15 @@ void MediaProcessSession::Loop() {
                     HWND resolvedHwnd = NULL;
                     resolveGameModeTarget(resolvedPid, resolvedExe, resolvedHwnd);
                     const uint32_t activeSourcePid = MediaState().pSharedMem->GetSourcePid();
-                    if (IsActiveScreenGrab()) {
+                    if (IsActiveScreenGrab() || !isGameCaptureMode()) {
                         if (resolvedHwnd != NULL && IsWindow(resolvedHwnd) && resolvedHwnd != currentCapturedWindow) {
                             LogInfo("[Media] Game mode live target switched -> pid=%u exe=%s hwnd=0x%p",
                                     resolvedPid, resolvedExe.empty() ? "<unknown>" : resolvedExe.c_str(), resolvedHwnd);
                             queueWgcRetarget(resolvedHwnd, NULL, false, "game mode active target changed");
                             applyPendingWgcRetarget();
                         }
-                    } else if (activeSourcePid != resolvedPid && resolvedHwnd != NULL && IsWindow(resolvedHwnd)) {
+                    } else if (isGameCaptureMode() && activeSourcePid != resolvedPid && resolvedHwnd != NULL &&
+                               IsWindow(resolvedHwnd)) {
                         MediaState().autoWgcFallbackArmed.store(false, std::memory_order_release);
                         if (primeWgcWindowTarget(resolvedHwnd, true, false)) {
                             MediaState().rejectInjectFrames.store(true, std::memory_order_release);

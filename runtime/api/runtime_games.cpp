@@ -68,6 +68,26 @@ ce_status_t ce_games_query(ce_runtime_t* runtime, ce_game_info_t* items, uint32_
     });
 }
 
+ce_status_t ce_processes_query(ce_runtime_t* runtime, ce_game_info_t* items, uint32_t item_size,
+                               uint32_t capacity, uint32_t* count) {
+    if (count)
+        *count = 0;
+    return ce::capi::RunGuarded("ce_processes_query", [&]() -> ce_status_t {
+        ce_runtime* live = ce::capi::ResolveRuntime(runtime, "ce_processes_query");
+        if (!live)
+            return CE_E_INVALID_ARGUMENT;
+        if (item_size != sizeof(ce_game_info_t) || !count || (!items && capacity != 0))
+            return CE_E_INVALID_ARGUMENT;
+        const std::shared_ptr<const AppConfig> cfg = live->engine->Settings().ConfigSnapshot();
+        const std::vector<ce_game_info_t> processes = ce::runtime::QueryWindowProcesses(*cfg);
+        const uint32_t total = static_cast<uint32_t>(processes.size());
+        for (uint32_t i = 0; i < total && i < capacity; ++i)
+            items[i] = processes[i];
+        *count = total;
+        return CE_OK;
+    });
+}
+
 ce_status_t ce_games_add_manual(ce_runtime_t* runtime, const char* exe_name_or_path, ce_request_t* out) {
     return ce::capi::SubmitGameEdit("ce_games_add_manual", runtime, ce::engine::CommandKind::AddManualGame,
                                     exe_name_or_path, out);
