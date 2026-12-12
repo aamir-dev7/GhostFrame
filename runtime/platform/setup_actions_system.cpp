@@ -30,6 +30,9 @@ public:
     unsigned long RequestClientAutostart(const ce::startup::AutostartTarget& target, bool enable) override {
         return ce::startup::RequestClientAutostart(target, enable);
     }
+    unsigned long RequestAutostartRepair(const ce::startup::AutostartTarget& target) override {
+        return ce::startup::RequestAutostartRepair(target);
+    }
     std::optional<unsigned long> TakeSetupResult() override {
         return ce::startup::TakeSetupResult();
     }

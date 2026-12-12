@@ -63,6 +63,9 @@ void SetupRequests::Command(ghostframe::Runtime& runtime, TrayCommand command) {
             Start(runtime, shown.autostartChecked ? CE_SETUP_CLIENT_AUTOSTART_OFF : CE_SETUP_CLIENT_AUTOSTART_ON,
                   command);
             return;
+        case TrayCommand::RepairAutostart:
+            // Issued from OnReady, never from the tray menu.
+            return;
     }
 }
 
@@ -88,6 +91,14 @@ bool SetupRequests::Completed(ghostframe::Runtime& runtime, uint64_t request, ce
     return true;
 }
 
-void SetupRequests::OnReady(ghostframe::Runtime&) {}
+void SetupRequests::OnReady(ghostframe::Runtime& runtime) {
+    // One-shot autostart self-heal: if the user opted in (stored preference)
+    // but the registration is missing/mismatched - installer role failed,
+    // entry deleted, folder moved - the runtime re-registers it now instead
+    // of leaving the user to find the tray toggle after the next reboot.
+    // When the preference is off or absent (portable run) this is a no-op.
+    if (runtime && !StartupBusy())
+        Start(runtime, CE_SETUP_CLIENT_AUTOSTART_REPAIR, TrayCommand::RepairAutostart);
+}
 
 }

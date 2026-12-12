@@ -19,6 +19,7 @@ public:
         std::function<void()> onOpenConfig;
         std::function<ce::frontend::TraySetupState()> setupState;
         std::function<void(ce::frontend::TrayCommand)> onSetupCommand;
+        std::function<void(ce::frontend::UpdateCommand)> onUpdateCommand;
         std::function<void(int32_t level, const char* message)> log;
     };
 

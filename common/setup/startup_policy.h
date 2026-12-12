@@ -154,6 +154,17 @@ inline bool PreferencesEqual(const Preferences& left, const Preferences& right) 
     return left.service == right.service && left.elevated == right.elevated && left.autostart == right.autostart;
 }
 
+// Self-heal decision used at application startup: repair is needed only when
+// the user has autostart on (a stored preference) but the actual registration
+// no longer matches it - the installer role failed, the entry was deleted, or
+// the install folder moved. Absent preferences (portable first run, never
+// installed) are all-false, so this stays false and nothing is registered.
+inline bool NeedsAutostartRepair(const Preferences& stored, AutostartState current, bool administratorAccount) {
+    if (!stored.autostart)
+        return false;
+    return !AutostartSatisfies(current, SelectRegistration(stored, administratorAccount));
+}
+
 inline bool AutostartPlanApplied(const SetupPlan& plan, const Preferences& stored, AutostartState current,
                                  bool administratorAccount) {
     return plan.action == Action::Autostart && !plan.preferenceOnly && PreferencesEqual(plan.desired, stored) &&

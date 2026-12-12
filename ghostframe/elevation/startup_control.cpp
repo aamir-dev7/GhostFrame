@@ -423,6 +423,28 @@ DWORD RequestClientAutostart(const AutostartTarget& target, bool enable) {
     return StartPlan(plan, AutostartPlanApplied(plan, stored, QueryClientAutostart(target), administrator));
 }
 
+DWORD RequestAutostartRepair(const AutostartTarget& target) {
+    if (Busy())
+        return ERROR_BUSY;
+    if (!IsApplicationAutostart(target))
+        return StartWork("client-autostart-repair",
+                         [owned = target]() -> unsigned long { return ApplyPlainAutostart(owned, true); });
+    const Preferences stored = ReadPreferences();
+    const bool administrator = OwnerIsAdministrator();
+    const AutostartTarget application = ApplicationAutostartTarget();
+    const bool needsRepair =
+        NeedsAutostartRepair(stored, QueryClientAutostart(application), administrator);
+    if (needsRepair)
+        LogInfo("[Startup] Autostart preference is on but the registration is missing or mismatched; "
+                "repairing it (installer role may have failed, or the entry was removed)");
+    // PlanRegistrationChange(stored, stored) keeps every preference and routes
+    // through the elevated helper when the expected registration is a task,
+    // exactly like a tray toggle would. alreadyApplied makes it a no-op
+    // worker when nothing needs fixing (preference off/absent or correct).
+    const SetupPlan plan = PlanRegistrationChange(stored, stored, administrator);
+    return StartPlan(plan, !needsRepair);
+}
+
 DWORD RequestLaunchElevated(bool elevated) {
     if (Busy())
         return ERROR_BUSY;

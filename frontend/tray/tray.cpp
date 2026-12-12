@@ -190,12 +190,21 @@ void TrayIcon::ShowContextMenu() {
     constexpr UINT kIdElevationService = 1005;
     constexpr UINT kIdLaunchElevated = 1006;
     constexpr UINT kIdAutostart = 1007;
+    constexpr UINT kIdUpdateInstall = 1008;
+    constexpr UINT kIdCheckUpdates = 1009;
+    constexpr UINT kIdAutoUpdate = 1010;
 
+    const ce::frontend::TraySetupState setup = callbacks.setupState ? callbacks.setupState() : ce::frontend::TraySetupState{};
+
+    if (setup.updateReady) {
+        AppendMenuW(hMenu,
+                    MF_STRING | MF_DEFAULT, kIdUpdateInstall,
+                    (L"Update ready: GhostFrame " + setup.updateVersion + L" \u2014 Restart to update").c_str());
+        AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+    }
     AppendMenuW(hMenu, MF_STRING, kIdSideOverlay, L"Open Overlay (Alt+Z)");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hMenu, MF_STRING, kIdOpenConfig, L"Open config.ini");
-
-    const ce::frontend::TraySetupState setup = callbacks.setupState ? callbacks.setupState() : ce::frontend::TraySetupState{};
 
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     const UINT setupFlags = MF_STRING | (setup.busy ? MF_GRAYED : 0);
@@ -205,6 +214,11 @@ void TrayIcon::ShowContextMenu() {
                 L"Always request administrator privileges (next launch)");
     AppendMenuW(hMenu, setupFlags | (setup.autostartChecked ? MF_CHECKED : MF_UNCHECKED), kIdAutostart,
                 L"Start with Windows");
+    const UINT updateFlags = MF_STRING | (setup.updateBusy ? MF_GRAYED : 0);
+    AppendMenuW(hMenu, updateFlags, kIdCheckUpdates,
+                setup.updateBusy ? L"Checking for updates..." : L"Check for updates");
+    AppendMenuW(hMenu, MF_STRING | (setup.autoUpdateChecked ? MF_CHECKED : MF_UNCHECKED), kIdAutoUpdate,
+                L"Check for updates automatically");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hMenu, MF_STRING, kIdClose, L"Close");
 
@@ -247,6 +261,12 @@ void TrayIcon::ShowContextMenu() {
     } else if (cmd == kIdOpenConfig) {
         if (callbacks.onOpenConfig)
             callbacks.onOpenConfig();
+    } else if (cmd == kIdUpdateInstall || cmd == kIdCheckUpdates || cmd == kIdAutoUpdate) {
+        if (callbacks.onUpdateCommand) {
+            callbacks.onUpdateCommand(cmd == kIdUpdateInstall ? ce::frontend::UpdateCommand::InstallReady
+                                      : cmd == kIdCheckUpdates ? ce::frontend::UpdateCommand::CheckNow
+                                                               : ce::frontend::UpdateCommand::ToggleAuto);
+        }
     } else if (cmd == kIdElevationService || cmd == kIdLaunchElevated || cmd == kIdAutostart) {
         if (callbacks.onSetupCommand) {
             callbacks.onSetupCommand(cmd == kIdElevationService ? ce::frontend::TrayCommand::ToggleService

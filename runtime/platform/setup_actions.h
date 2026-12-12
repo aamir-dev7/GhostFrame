@@ -2,6 +2,8 @@
 
 #include "common/setup/startup_policy.h"
 
+#include <windows.h>
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -21,6 +23,7 @@ enum class SetupAction : int32_t {
     LaunchElevatedOn,
     LaunchElevatedOff,
     SensorOfferDismiss,
+    ClientAutostartRepair,
 };
 
 bool IsKnownSetupAction(int32_t value);
@@ -48,6 +51,11 @@ public:
     virtual ce::startup::AutostartTarget ClientTarget() = 0;
     virtual unsigned long RequestElevationService(bool install) = 0;
     virtual unsigned long RequestClientAutostart(const ce::startup::AutostartTarget& target, bool enable) = 0;
+    // Default keeps other backends (tests) working; the system backend routes
+    // to ce::startup::RequestAutostartRepair.
+    virtual unsigned long RequestAutostartRepair(const ce::startup::AutostartTarget&) {
+        return ERROR_NOT_SUPPORTED;
+    }
     virtual std::optional<unsigned long> TakeSetupResult() = 0;
     virtual std::optional<unsigned long> WaitSetupResult() = 0;
     virtual ce::startup::ElevationServiceState QueryElevationServiceState() = 0;

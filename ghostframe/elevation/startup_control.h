@@ -12,6 +12,11 @@ std::wstring ServiceStatusText();
 
 DWORD RequestElevationService(bool install);
 DWORD RequestClientAutostart(const AutostartTarget& target, bool enable);
+// Startup self-heal: re-register the application autostart entry when the
+// stored preference is on but the registration is missing/mismatched. A
+// no-op (still asynchronous, like every setup request) when it is off/absent
+// or already correct, so portable runs never gain an autostart entry.
+DWORD RequestAutostartRepair(const AutostartTarget& target);
 DWORD RequestLaunchElevated(bool elevated);
 std::optional<unsigned long> TakeSetupResult();
 std::optional<unsigned long> WaitSetupResult();

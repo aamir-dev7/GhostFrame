@@ -12,6 +12,15 @@ enum class TrayCommand : uint8_t {
     ToggleService,
     ToggleElevated,
     ToggleAutostart,
+    // Internal only (never shown in the tray menu): issued once at startup so
+    // a missing autostart registration repairs itself. See SetupRequests::OnReady.
+    RepairAutostart,
+};
+
+enum class UpdateCommand : uint8_t {
+    InstallReady,
+    CheckNow,
+    ToggleAuto,
 };
 
 struct TraySetupState {
@@ -20,6 +29,13 @@ struct TraySetupState {
     bool autostartChecked = false;
     bool busy = false;
     std::wstring serviceText = L"Use elevation service (not installed)";
+    // Filled in by the frontend from the updater (not part of the runtime
+    // setup status): a downloaded update waiting for the user, and the
+    // "check automatically" preference.
+    bool updateReady = false;
+    bool updateBusy = false;
+    bool autoUpdateChecked = true;
+    std::wstring updateVersion;
 };
 
 std::wstring ElevationServiceLabel(int32_t state);

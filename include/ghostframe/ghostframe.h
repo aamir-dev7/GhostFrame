@@ -255,6 +255,7 @@ CE_API void ce_settings_discard(ce_settings_edit_t* edit);
 #define CE_SETUP_LAUNCH_ELEVATED_ON        7
 #define CE_SETUP_LAUNCH_ELEVATED_OFF       8
 #define CE_SETUP_SENSOR_OFFER_DISMISS      9
+#define CE_SETUP_CLIENT_AUTOSTART_REPAIR   10
 
 typedef struct ce_setup_status {
     uint32_t struct_size;

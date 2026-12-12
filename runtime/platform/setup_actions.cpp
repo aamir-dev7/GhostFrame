@@ -34,6 +34,8 @@ const char* ActionName(SetupAction action) {
             return "launch-elevated-off";
         case SetupAction::SensorOfferDismiss:
             return "sensor-offer-dismiss";
+        case SetupAction::ClientAutostartRepair:
+            return "client-autostart-repair";
     }
     return "unknown";
 }
@@ -94,6 +96,8 @@ unsigned long Dispatch(SetupBackend& backend, SetupAction action) {
             return backend.RequestLaunchElevated(false);
         case SetupAction::SensorOfferDismiss:
             break;
+        case SetupAction::ClientAutostartRepair:
+            return backend.RequestAutostartRepair(backend.ClientTarget());
     }
     return ERROR_INVALID_PARAMETER;
 }
@@ -124,7 +128,7 @@ void LogCompletion(uint64_t request, SetupAction action, unsigned long result) {
 
 bool IsKnownSetupAction(int32_t value) {
     return value >= static_cast<int32_t>(SetupAction::SensorDriverInstall) &&
-           value <= static_cast<int32_t>(SetupAction::SensorOfferDismiss);
+           value <= static_cast<int32_t>(SetupAction::ClientAutostartRepair);
 }
 
 ce::startup::AutostartTarget ClientAutostartTarget(std::wstring executable, std::wstring arguments) {

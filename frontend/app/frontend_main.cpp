@@ -3,6 +3,7 @@
 #include "frontend/app/auto_record.h"
 #include "frontend/app/desktop_user_open.h"
 #include "frontend/app/setup_requests.h"
+#include "frontend/app/updater.h"
 #include "frontend/app/command_line.h"
 #include "frontend/tray/tray.h"
 #include "frontend/ui/ghostframe_ui.h"
@@ -103,6 +104,17 @@ std::string WideToUtf8(const std::wstring& text) {
     return utf8;
 }
 
+std::wstring Utf8ToWide(const std::string& text) {
+    if (text.empty())
+        return {};
+    const int needed = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    if (needed <= 0)
+        return {};
+    std::wstring wide(static_cast<size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), needed);
+    return wide;
+}
+
 std::wstring PackageDirectory() {
     std::wstring path(MAX_PATH, L'\0');
     for (;;) {
@@ -190,6 +202,8 @@ int FrontendMain(HINSTANCE hInstance) {
     std::unique_ptr<ce::ui::GhostFrameUi> ui;
     bool quitRequested = false;
     ce::frontend::SetupRequests setup;
+    std::unique_ptr<ce::frontend::Updater> updater;
+    std::atomic<bool> recordingNow{false};
 
     frontendLog.Write(ghostframe::LogLevel::Info, "[Controller] Creating tray icon...");
     TrayIcon::Callbacks trayCallbacks;
@@ -211,10 +225,35 @@ int FrontendMain(HINSTANCE hInstance) {
         frontendLog.Write(opened.opened ? ghostframe::LogLevel::Info : ghostframe::LogLevel::Warning,
                           "[Controller] Open config: " + opened.description);
     };
-    trayCallbacks.setupState = [&]() { return setup.State(runtime); };
+    trayCallbacks.setupState = [&]() {
+        ce::frontend::TraySetupState state = setup.State(runtime);
+        if (updater) {
+            state.autoUpdateChecked = updater->AutoEnabled();
+            state.updateReady = updater->UpdateReady();
+            state.updateBusy = updater->Busy();
+            if (state.updateReady)
+                state.updateVersion = Utf8ToWide(updater->ReadyVersion());
+        }
+        return state;
+    };
     trayCallbacks.onSetupCommand = [&](ce::frontend::TrayCommand command) {
         if (runtime)
             setup.Command(runtime, command);
+    };
+    trayCallbacks.onUpdateCommand = [&](ce::frontend::UpdateCommand command) {
+        if (!updater)
+            return;
+        switch (command) {
+            case ce::frontend::UpdateCommand::InstallReady:
+                updater->InstallReady();
+                break;
+            case ce::frontend::UpdateCommand::CheckNow:
+                updater->CheckNow();
+                break;
+            case ce::frontend::UpdateCommand::ToggleAuto:
+                updater->ToggleAuto();
+                break;
+        }
     };
     trayCallbacks.log = [](int32_t level, const char* message) {
         FrontendLogSink().Write(static_cast<ghostframe::LogLevel>(level), message);
@@ -246,6 +285,24 @@ int FrontendMain(HINSTANCE hInstance) {
         return 1;
     }
     frontendLog.Attach(runtime);
+    updater = std::make_unique<ce::frontend::Updater>(
+        packageDir,
+        ce::frontend::Updater::Callbacks{
+            [](int32_t level, const char* message) {
+                FrontendLogSink().Write(static_cast<ghostframe::LogLevel>(level), message);
+            },
+            [&](const std::string& title, const std::string& text) {
+                if (tray)
+                    tray->ShowNotification(title.c_str(), text.c_str());
+            },
+            [&]() { return recordingNow.load(std::memory_order_acquire); },
+            [&]() {
+                quitRequested = true;
+                if (runtime)
+                    (void)runtime.requestShutdown();
+            },
+        });
+    updater->Start();
     g_ConsoleRuntime.store(runtime.raw());
     SetConsoleCtrlHandler(ControllerConsoleHandler, TRUE);
 
@@ -283,6 +340,9 @@ int FrontendMain(HINSTANCE hInstance) {
         DWORD uiRefreshMs = 15000;
         const auto st = runtime.status();
         const bool isLive = st.result && st.value.recording_state == CE_RECORDING_LIVE;
+        recordingNow.store(st.result && (st.value.recording_state == CE_RECORDING_STARTING ||
+                                         st.value.recording_state == CE_RECORDING_LIVE),
+                           std::memory_order_release);
         ce_readiness_info_t readiness{};
         const bool hasReadiness = static_cast<bool>(runtime.readiness(readiness));
         if (ui && (isLive || ui->IsOverlayVisible())) {
@@ -337,6 +397,8 @@ int FrontendMain(HINSTANCE hInstance) {
                 }
                 case CE_EVENT_RECORDING_STATE: {
                     const int32_t state = raw->data.recording.state;
+                    recordingNow.store(state == CE_RECORDING_STARTING || state == CE_RECORDING_LIVE,
+                                       std::memory_order_release);
                     tray->SetRecordingState(state == CE_RECORDING_STARTING || state == CE_RECORDING_LIVE);
                     if (autoRecord.OnRecordingState(state, raw->data.recording.failure))
                         frontendLog.Write(ghostframe::LogLevel::Error,
@@ -418,6 +480,8 @@ int FrontendMain(HINSTANCE hInstance) {
         }
     }
 
+    if (updater)
+        updater->Stop();
     g_ConsoleRuntime.store(nullptr);
     (void)runtime.setHotkeyCaptureActive(false);
     if (ui) {

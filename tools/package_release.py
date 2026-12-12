@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -168,19 +169,44 @@ def main() -> int:
         make_setup(install_root, setup_path)
         make_zip(portable_root, zip_path, version)
 
+    setup_path = DIST / setup_name
+    zip_path = DIST / zip_name
+    setup_sha = sha256(setup_path)
+    zip_sha = sha256(zip_path)
     sums = DIST / sums_name
     sums.write_text(
-        f"{sha256(DIST / setup_name)}  {setup_name}\n"
-        f"{sha256(DIST / zip_name)}  {zip_name}\n",
+        f"{setup_sha}  {setup_name}\n"
+        f"{zip_sha}  {zip_name}\n",
         encoding="ascii",
     )
-    removed = prune_old_dist({setup_name, zip_name, sums_name})
+    # Autoupdate manifest, consumed by the in-app updater
+    # (common/update/update_policy.h). The field names are a contract between
+    # this script and already-installed apps: never rename them, and never
+    # hand-edit the generated file (the hash must match the exact setup bytes).
+    # The setup URL is pinned to this release's tag so the bytes downloaded
+    # are the bytes the hash describes, even if a newer release appears later.
+    latest = {
+        "version": version,
+        "build": build_number,
+        "setupUrl": f"https://github.com/aamir-dev7/GhostFrame/releases/download/v{version}/{setup_name}",
+        "setupSha256": setup_sha.lower(),
+        "setupSize": setup_path.stat().st_size,
+        "portableZip": zip_name,
+        "portableSha256": zip_sha.lower(),
+        "portableSize": zip_path.stat().st_size,
+        "mandatory": False,
+        "notes": os.environ.get("GF_RELEASE_NOTES", ""),
+    }
+    latest_path = DIST / "latest.json"
+    latest_path.write_text(json.dumps(latest, indent=2) + "\n", encoding="ascii")
+    removed = prune_old_dist({setup_name, zip_name, sums_name, "latest.json"})
     for path in removed:
         print(f"removed stale release file: {path.name}")
     print(f"GhostFrame {version} (build {build_number})")
     print(f"setup:    {setup_path} ({setup_path.stat().st_size} bytes)")
     print(f"portable: {zip_path} ({zip_path.stat().st_size} bytes)")
     print(f"checksums: {sums}")
+    print(f"latest:   {latest_path} (autoupdate manifest - upload with the setup)")
     return 0
 
 

@@ -193,7 +193,7 @@ target_link_libraries(GhostFrame PRIVATE
     d3d11.lib dxgi.lib shell32.lib shlwapi.lib psapi.lib winmm.lib avrt.lib
     runtimeobject.lib ole32.lib oleaut32.lib uuid.lib windowscodecs.lib
     dbghelp.lib wbemuuid.lib wintrust.lib pdh.lib version.lib ntdll.lib
-    advapi32.lib tdh.lib gdi32.lib dwmapi.lib comctl32.lib uxtheme.lib taskschd.lib delayimp.lib
+    advapi32.lib tdh.lib gdi32.lib dwmapi.lib comctl32.lib uxtheme.lib taskschd.lib delayimp.lib winhttp.lib bcrypt.lib
 )
 target_link_options(GhostFrame PRIVATE
     "LINKER:/DELAYLOAD:ghostframe_media.dll"
