@@ -211,6 +211,15 @@ def main(argv: list[str] | None = None) -> int:
     env = load_vcvars_env()
     cc, cxx = find_clang_tools()
     env["PATH"] = os.path.dirname(cxx) + os.pathsep + env.get("PATH", "")
+    # Point CMake at the vcpkg tree used for this checkout. An explicit
+    # GF_VCPKG_ROOT wins; otherwise the in-repo vcpkg (build/vcpkg) is used
+    # when present, and CMakeLists' own default applies if neither exists.
+    vcpkg_root = os.environ.get("GF_VCPKG_ROOT")
+    if not vcpkg_root:
+        local_vcpkg = os.path.join(ROOT, "build", "vcpkg", "installed", "x64-windows-static-md")
+        if os.path.isdir(local_vcpkg):
+            vcpkg_root = local_vcpkg
+    vcpkg_args = [f"-DVCPKG_ROOT={vcpkg_root.replace(os.sep, '/')}"] if vcpkg_root else []
     # ccache (when installed) turns the expensive full rebuilds -- e.g. after
     # touching a widely-included header like common/config/config.h -- into
     # cache hits. First build populates the cache; later builds reuse it.
@@ -239,6 +248,7 @@ def main(argv: list[str] | None = None) -> int:
             f"-DCMAKE_C_COMPILER={cc}",
             f"-DCMAKE_CXX_COMPILER={cxx}",
             "-DCMAKE_RC_COMPILER=rc",
+            *vcpkg_args,
             *launcher_args,
         ],
         cwd=ROOT,

@@ -1,0 +1,118 @@
+name: Build and publish release
+
+# Manual release: builds GhostFrame on a GitHub-hosted Windows runner,
+# packages the setup executable, verifies its payload and publishes the
+# GitHub release. The tag must match common/build_version.h.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (must be v<version from common/build_version.h>)"
+        required: true
+        default: "v0.1.6"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate tag matches build version
+        shell: pwsh
+        run: |
+          $text = Get-Content common/build_version.h -Raw
+          if ($text -notmatch '#define CAPTURE_VERSION "([^"]+)"') { throw "CAPTURE_VERSION missing" }
+          $expected = "v" + $Matches[1]
+          if ("${{ inputs.tag }}" -ne $expected) {
+            throw "tag '${{ inputs.tag }}' does not match build version '$expected'"
+          }
+
+      - name: Install LLVM
+        run: choco install llvm -y --no-progress
+
+      - name: Cache vcpkg tree
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/vcpkg
+            build/vcpkg-cache
+          key: vcpkg-x64-windows-static-md-${{ runner.os }}-${{ hashFiles('.github/workflows/release.yml') }}
+
+      - name: Install dependencies (vcpkg)
+        shell: pwsh
+        env:
+          VCPKG_DISABLE_METRICS: "1"
+          VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/build/vcpkg-cache,readwrite"
+        run: |
+          if (-not (Test-Path build/vcpkg/.git)) {
+            git clone --depth 1 https://github.com/microsoft/vcpkg build/vcpkg
+          }
+          if (-not (Test-Path build/vcpkg/vcpkg.exe)) {
+            .\build\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+          }
+          .\build\vcpkg\vcpkg.exe install "ffmpeg[core,avcodec,avformat,swresample,swscale,amf,qsv,nvcodec,dav1d,vpx,network]" webview2-sdk vulkan-headers zlib --triplet x64-windows-static-md --clean-after-build
+
+      - name: Fetch vendor headers (Streamline + legacy D3D8)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build/vendor_inc | Out-Null
+          $items = Invoke-RestMethod 'https://api.github.com/repos/NVIDIAGameWorks/Streamline/contents/include'
+          foreach ($it in $items) {
+            if ($it.name -like '*.h') {
+              Invoke-WebRequest -UseBasicParsing $it.download_url -OutFile "build/vendor_inc/$($it.name)"
+            }
+          }
+          foreach ($h in @('d3d8.h','d3d8types.h','d3d8caps.h')) {
+            Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/wine-mirror/wine/master/include/$h" -OutFile "build/vendor_inc/$h"
+          }
+          $shim = "#ifndef __MSABI_LONG`r`n#define __MSABI_LONG(x) x`r`n#endif`r`n"
+          foreach ($name in @('d3d8.h','d3d8types.h','d3d8caps.h')) {
+            $path = "build/vendor_inc/$name"
+            $content = Get-Content -LiteralPath $path -Raw
+            if ($content -notmatch '#define __MSABI_LONG') {
+              Set-Content -LiteralPath $path -Value ($shim + $content) -NoNewline
+            }
+          }
+
+      - name: Build
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\Program Files\LLVM\bin;" + $env:PATH
+          python build.py
+
+      - name: Package and verify payload
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\Program Files\LLVM\bin;" + $env:PATH
+          python tools/package_release.py
+          $p = Start-Process -FilePath ".\dist\GhostFrameSetup.exe" -ArgumentList "--verify-payload" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "payload verification failed with exit code $($p.ExitCode)" }
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ inputs.tag }}"
+          $files = @("dist/GhostFrameSetup.exe", "dist/SHA256SUMS.txt", "dist/latest.json")
+          $files += (Get-ChildItem dist -Filter "GhostFrame-*-win64-portable.zip" | ForEach-Object FullName)
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release delete $tag --yes --cleanup-tag
+          }
+          gh release create $tag @files --target "$env:GITHUB_SHA" --title "GhostFrame $tag" --generate-notes --latest

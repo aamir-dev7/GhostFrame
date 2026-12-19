@@ -89,6 +89,16 @@ if(NOT EXISTS "${VCPKG_ROOT}/include/vulkan/vk_layer.h")
     endif()
 endif()
 
+# zlib's static library name depends on the build system: upstream/MSVC
+# "zs.lib", vcpkg/CMake "libzs.lib", MinGW "z". Resolve whatever exists.
+find_library(GF_ZLIB_LIB NAMES zs libzs zlib z PATHS "${VCPKG_ROOT}/lib" NO_DEFAULT_PATH)
+if(NOT GF_ZLIB_LIB)
+    find_library(GF_ZLIB_LIB NAMES zs libzs zlib z)
+endif()
+if(NOT GF_ZLIB_LIB)
+    set(GF_ZLIB_LIB "")
+endif()
+
 set(GF_FFMPEG_LIBS
     avformat.lib
     avcodec.lib
@@ -97,7 +107,7 @@ set(GF_FFMPEG_LIBS
     avutil.lib
     vpx.lib
     dav1d.lib
-    zs.lib
+    ${GF_ZLIB_LIB}
     vpl.lib
     secur32.lib
     ncrypt.lib
