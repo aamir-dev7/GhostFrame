@@ -239,8 +239,14 @@ bool PseudoOverlay::EnsureOverlayWindows() {
 
     // Never leak status/degraded indicator overlays into captured video or screenshots.
     constexpr DWORD kWdaExcludeFromCapture = 0x00000011;
-    SetWindowDisplayAffinity(hOv_, kWdaExcludeFromCapture);
-    SetWindowDisplayAffinity(hWarn_, kWdaExcludeFromCapture);
+    if (!SetWindowDisplayAffinity(hOv_, kWdaExcludeFromCapture) ||
+        !SetWindowDisplayAffinity(hWarn_, kWdaExcludeFromCapture)) {
+        // WDA_EXCLUDEFROMCAPTURE requires Windows 10 2004+; on older or
+        // modified systems the call fails and the indicator can appear in
+        // recordings. Say so once instead of silently.
+        LogWarn("[PseudoOverlay] WDA_EXCLUDEFROMCAPTURE failed (error=%lu); status overlays may appear in captures",
+                GetLastError());
+    }
 
     return true;
 }

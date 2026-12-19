@@ -309,18 +309,37 @@ int FrontendMain(HINSTANCE hInstance) {
     ui = std::make_unique<ce::ui::GhostFrameUi>(
         hInstance, runtime,
         ce::ui::GhostFrameUi::Callbacks{
-            nullptr,
-            [&]() {
-                const ce::frontend::OpenResult opened = ce::frontend::OpenForDesktopUser(settingsFile);
-                frontendLog.Write(opened.opened ? ghostframe::LogLevel::Info : ghostframe::LogLevel::Warning,
-                                  "[Controller] Open config: " + opened.description);
+            .onOpenCapturesFolder = nullptr,
+            .onOpenConfig =
+                [&]() {
+                    const ce::frontend::OpenResult opened = ce::frontend::OpenForDesktopUser(settingsFile);
+                    frontendLog.Write(opened.opened ? ghostframe::LogLevel::Info : ghostframe::LogLevel::Warning,
+                                      "[Controller] Open config: " + opened.description);
+                },
+            .onExitRequested =
+                [&]() {
+                    quitRequested = true;
+                    if (runtime)
+                        (void)runtime.requestShutdown();
+                },
+            .onToast = nullptr,
+            .updateReady = [&]() { return updater && updater->UpdateReady(); },
+            .updateVersion = [&]() { return updater ? updater->ReadyVersion() : std::string(); },
+            .onInstallUpdate =
+                [&]() {
+                    if (!updater)
+                        return;
+                    if (recordingNow.load(std::memory_order_acquire)) {
+                        if (ui)
+                            ui->SyncFromRuntime("Stop the current recording to install the update");
+                        return;
+                    }
+                    updater->InstallReady();
+                },
+            .onCheckUpdate = [&]() {
+                if (updater)
+                    updater->CheckNow();
             },
-            [&]() {
-                quitRequested = true;
-                if (runtime)
-                    (void)runtime.requestShutdown();
-            },
-            nullptr,
         });
     const bool showOverlayOnLaunch =
         !cli.startMinimized && !cli.autoRecordRequested && cli.launchCommand.empty();

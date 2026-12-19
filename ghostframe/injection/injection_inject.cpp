@@ -46,17 +46,17 @@ bool InjectionManager::InjectImpl(DWORD pid, const std::string& processName, boo
     }
 
 #ifdef CE_PRODUCTION_BUILD
-    if (!VerifyDLLSignature(dllPathW, true)) {
+    if (!VerifyDLLSignature(dllPathW, false) && !VerifyInstalledDllDigest(dllPathW)) {
         LogError(
-            "[SECURITY] DLL signature verification failed for %s - refusing "
-            "to inject",
+            "[SECURITY] DLL verification failed for %s - refusing to inject "
+            "(neither a trusted signature nor the installed payload digest)",
             dllPath.c_str());
         LogError(
-            "[SECURITY] In production builds, only properly signed DLLs can "
-            "be injected");
+            "[SECURITY] In production builds, only DLLs signed or shipped by this "
+            "installation can be injected");
         return false;
     }
-    LogInfo("[SECURITY] DLL signature verified: %s", dllPath.c_str());
+    LogInfo("[SECURITY] DLL verified: %s", dllPath.c_str());
 #else
     const char* skipVerification = getenv("SKIP_DLL_VERIFICATION");
     if (skipVerification && strcmp(skipVerification, "1") == 0) {
@@ -316,9 +316,8 @@ bool InjectionManager::InjectEarly(DWORD pid, HANDLE hMainThread) {
         return false;
     }
 #ifdef CE_PRODUCTION_BUILD
-    if (!VerifyDLLSignature(dllPathW, true)) {
-        LogError("[SECURITY] DLL signature verification failed for %s - refusing early APC injection",
-                 dllPath.c_str());
+    if (!VerifyDLLSignature(dllPathW, false) && !VerifyInstalledDllDigest(dllPathW)) {
+        LogError("[SECURITY] DLL verification failed for %s - refusing early APC injection", dllPath.c_str());
         CloseHandle(hProcess);
         return false;
     }

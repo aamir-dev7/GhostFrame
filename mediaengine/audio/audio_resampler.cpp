@@ -70,24 +70,37 @@ bool AudioResampler::Init(const InputFormat& input, const OutputFormat& output) 
     inFmt = input;
     outFmt = output;
 
+    if (input.channels <= 0 || output.channels <= 0) {
+        DLL_Log("[AudioResampler] Invalid channel count (in=%d out=%d)", input.channels, output.channels);
+        return false;
+    }
+
     AVSampleFormat inputSampleFmt = DetermineInputFormat();
 
+    // A mask whose channel count disagrees with the reported channel count
+    // makes swr read/write a different number of channels than the buffers
+    // sized from `channels` (heap overflow). The mask is only a hint, so
+    // reconcile it to the count here as the last line of defence.
+    auto BuildLayout = [](AVChannelLayout* layout, uint32_t mask, int channels, const char* label) {
+        if (mask != 0) {
+            if (av_channel_layout_from_mask(layout, mask) < 0) {
+                DLL_Log("[AudioResampler] Unknown %s channel mask 0x%x for %d channels; using default layout",
+                        label, mask, channels);
+            } else if (layout->nb_channels == static_cast<uint32_t>(channels)) {
+                return;
+            } else {
+                DLL_Log("[AudioResampler] %s channel mask 0x%x resolves to %u channels, but %d were reported; "
+                        "using the default layout for %d channels",
+                        label, mask, layout->nb_channels, channels, channels);
+                av_channel_layout_uninit(layout);
+            }
+        }
+        av_channel_layout_default(layout, channels);
+    };
     AVChannelLayout inLayout{};
     AVChannelLayout outLayout{};
-    if (input.channelMask != 0 && av_channel_layout_from_mask(&inLayout, input.channelMask) < 0) {
-        DLL_Log("[AudioResampler] Unknown input channel mask 0x%x for %d channels; using default layout",
-                input.channelMask, input.channels);
-        av_channel_layout_default(&inLayout, input.channels);
-    } else if (input.channelMask == 0) {
-        av_channel_layout_default(&inLayout, input.channels);
-    }
-    if (output.channelMask != 0 && av_channel_layout_from_mask(&outLayout, output.channelMask) < 0) {
-        DLL_Log("[AudioResampler] Unknown output channel mask 0x%x for %d channels; using default layout",
-                output.channelMask, output.channels);
-        av_channel_layout_default(&outLayout, output.channels);
-    } else if (output.channelMask == 0) {
-        av_channel_layout_default(&outLayout, output.channels);
-    }
+    BuildLayout(&inLayout, input.channelMask, input.channels, "input");
+    BuildLayout(&outLayout, output.channelMask, output.channels, "output");
 
     int ret = swr_alloc_set_opts2(&swrCtx, &outLayout, output.sampleFmt, output.sampleRate, &inLayout, inputSampleFmt,
                                   input.sampleRate, 0, nullptr);

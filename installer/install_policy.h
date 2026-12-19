@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <set>
 #include <string>
 #include <string_view>
@@ -15,6 +16,24 @@
 #include "payload_format.h"
 
 namespace ce::setup {
+
+// Written beside the installed files. Besides the uninstall file list it also
+// carries per-file SHA-256 digests (hash= lines) that the injection path uses
+// to verify unsigned payload DLLs are the genuine installer output.
+inline constexpr wchar_t kManifestFile[] = L"GhostFrame_install.manifest";
+
+inline bool IsSha256HexDigest(std::string_view text) {
+    if (text.size() != 64)
+        return false;
+    for (const char character : text) {
+        const bool hex = (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f') ||
+                         (character >= 'A' && character <= 'F');
+        if (!hex)
+            return false;
+    }
+    return true;
+}
+
 
 // ---------------------------------------------------------------------------
 // Options
@@ -408,6 +427,11 @@ inline bool IsInstallerTemporaryName(std::string_view name) {
 
 inline constexpr char kManifestHeader[] = "CEINSTALL1";
 
+// digest entries map a lowercase relative file name to its lowercase SHA-256,
+// so the injection path can prove a payload DLL is byte-for-byte the file the
+// installer wrote even when it carries no Authenticode signature.
+using ManifestDigests = std::map<std::string, std::string>;
+
 inline std::string SerializeManifest(std::string_view version, const std::vector<std::string>& files) {
     std::string text = std::string(kManifestHeader) + "\nversion=" + std::string(version) + "\n";
     for (const std::string& file : files)
@@ -415,10 +439,23 @@ inline std::string SerializeManifest(std::string_view version, const std::vector
     return text;
 }
 
+inline std::string SerializeManifest(std::string_view version, const std::vector<std::string>& files,
+                                     const ManifestDigests& digests) {
+    std::string text = std::string(kManifestHeader) + "\nversion=" + std::string(version) + "\n";
+    for (const std::string& file : files) {
+        text += "file=" + file + "\n";
+        const auto digest = digests.find(AsciiLowerCopy(file));
+        if (digest != digests.end())
+            text += "hash=" + digest->second + " " + file + "\n";
+    }
+    return text;
+}
+
 struct Manifest {
     bool valid = false;
     std::string version;
     std::vector<std::string> files;
+    ManifestDigests digests;
 };
 
 inline Manifest ParseManifest(std::string_view text) {
@@ -449,10 +486,29 @@ inline Manifest ParseManifest(std::string_view text) {
             // a damaged or edited one can never direct a deletion outside the folder.
             if (IsSafeRelativePath(path))
                 manifest.files.push_back(path);
+        } else if (line.rfind("hash=", 0) == 0) {
+            // hash=<64 hex> <relative path>. Older builds ignore the line, and a
+            // malformed entry simply leaves that file without a digest.
+            const std::string entry(line.substr(5));
+            const size_t separator = entry.find(' ');
+            if (separator != std::string::npos) {
+                const std::string digest = AsciiLowerCopy(entry.substr(0, separator));
+                const std::string path = AsciiLowerCopy(entry.substr(separator + 1));
+                if (IsSha256HexDigest(digest) && IsSafeRelativePath(path) && !manifest.digests.count(path))
+                    manifest.digests.emplace(path, digest);
+            }
         }
     }
     manifest.valid = !first;
     return manifest;
+}
+
+// The digest recorded for a relative file path, or an empty string when the
+// manifest predates digests or does not list the file. Lookup is case-insensitive
+// like every other manifest path.
+inline std::string FindManifestDigest(const Manifest& manifest, std::string_view file) {
+    const auto it = manifest.digests.find(AsciiLowerCopy(file));
+    return it == manifest.digests.end() ? std::string() : it->second;
 }
 
 // Files the previous installation wrote that the new payload no longer ships.

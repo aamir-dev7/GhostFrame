@@ -88,6 +88,13 @@ def stage_runtime(stage: Path, portable: bool) -> list[tuple[str, bytes]]:
     for name in ("README.md", "LICENSE", "NOTICE"):
         shutil.copy2(require(ROOT / name), stage / name)
 
+    # App-local VC++ runtime (the app is built with the dynamic CRT) and the
+    # WebView2 evergreen bootstrapper, so an installed or portable copy runs on
+    # a PC that never installed either one.
+    for pattern in ("vcruntime140*.dll", "msvcp140*.dll", "concrt140.dll", "MicrosoftEdgeWebview2Setup.exe"):
+        for extra in sorted(BIN.glob(pattern)):
+            shutil.copy2(extra, stage / extra.name)
+
     sdk = stage / "sdk"
     sdk.mkdir()
     shutil.copy2(require(ROOT / "sdk" / "README.md"), sdk / "README.md")

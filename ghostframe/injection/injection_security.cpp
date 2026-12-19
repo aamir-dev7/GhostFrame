@@ -1,7 +1,13 @@
 #include "injection_internal.h"
+#include "common/crypto/sha256.h"
 #include "common/platform/utf8.h"
 
 #include "injection_path_policy.h"
+#include "installer/install_policy.h"
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 
 bool InjectionManager::ValidateDllSecurity(const std::wstring& dllPath) {
     const std::string dllPathForLog = ce::injection::WidePathToUtf8(dllPath);
@@ -144,6 +150,46 @@ bool InjectionManager::VerifyDLLSignature(const std::wstring& widePath, bool log
         }
         return false;
     }
+}
+
+bool InjectionManager::VerifyInstalledDllDigest(const std::wstring& widePath) {
+    // Fallback for unsigned payload DLLs: the installer records every file's
+    // SHA-256 in GhostFrame_install.manifest inside the protected package
+    // directory (ValidateDllSecurity already proved the DLL lives there and is
+    // not broadly writable). A byte-for-byte match with that digest proves the
+    // DLL is exactly the file the setup wrote, so a missing Authenticode
+    // signature no longer has to disable game injection.
+    const std::string dllPath = ce::injection::WidePathToUtf8(widePath);
+    if (widePath.empty() || packageDir_.empty())
+        return false;
+
+    std::error_code ec;
+    const std::filesystem::path canonicalDll = std::filesystem::weakly_canonical(widePath, ec);
+    if (ec)
+        return false;
+    const std::filesystem::path canonicalPackage = std::filesystem::weakly_canonical(packageDir_, ec);
+    if (ec)
+        return false;
+    const std::filesystem::path relative = std::filesystem::relative(canonicalDll, canonicalPackage, ec);
+    if (ec || relative.empty() || relative.is_absolute())
+        return false;
+
+    const std::filesystem::path manifestPath = canonicalPackage / ce::setup::kManifestFile;
+    std::ifstream manifestFile(manifestPath, std::ios::binary);
+    if (!manifestFile)
+        return false;
+    std::string manifestText((std::istreambuf_iterator<char>(manifestFile)), std::istreambuf_iterator<char>());
+    const ce::setup::Manifest manifest = ce::setup::ParseManifest(manifestText);
+    if (!manifest.valid)
+        return false;
+    const std::string expected = ce::setup::FindManifestDigest(manifest, relative.generic_string());
+    if (!ce::setup::IsSha256HexDigest(expected))
+        return false;
+
+    const std::string actual = ce::crypto::FileSha256Hex(canonicalDll);
+    if (actual.empty())
+        return false;
+    return actual == expected;
 }
 
 void InjectionManager::ScanExistingProcesses() {

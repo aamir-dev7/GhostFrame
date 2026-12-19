@@ -1,6 +1,7 @@
 #include "frontend/ui/webview_host.h"
 
 #include <shlobj.h>
+#include <shellapi.h>
 
 #include <filesystem>
 #include <utility>
@@ -49,6 +50,21 @@ std::wstring Utf8ToWide(const std::string& utf8) {
     return out;
 }
 
+// The package ships Microsoft's WebView2 evergreen bootstrapper next to the
+// binaries; using it is the difference between a dead overlay and a working
+// one on a PC where the runtime was removed.
+std::wstring WebView2BootstrapperPath() {
+    wchar_t path[32768] = {};
+    const DWORD length = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(sizeof(path) / sizeof(path[0])));
+    if (length == 0 || length >= sizeof(path) / sizeof(path[0]))
+        return {};
+    std::wstring full(path, length);
+    const size_t slash = full.find_last_of(L"\\/");
+    if (slash == std::wstring::npos)
+        return {};
+    return full.substr(0, slash + 1) + L"MicrosoftEdgeWebview2Setup.exe";
+}
+
 }
 
 WebViewHost::~WebViewHost() {
@@ -77,6 +93,26 @@ void WebViewHost::Initialize(HWND hwnd, std::wstring initialHtmlUtf16, bool tran
         if (shown)
             return;
         shown = true;
+        const std::wstring bootstrapper = WebView2BootstrapperPath();
+        if (!bootstrapper.empty() && GetFileAttributesW(bootstrapper.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            const int answer = MessageBoxW(
+                nullptr,
+                L"GhostFrame requires the Microsoft Edge WebView2 Runtime to display the overlay UI.\n\n"
+                L"Install it now with the bundled Microsoft bootstrapper? GhostFrame has to be restarted "
+                L"after the installation.",
+                L"GhostFrame - WebView2 Runtime Required", MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND);
+            if (answer == IDYES) {
+                const HINSTANCE launched = ShellExecuteW(nullptr, L"open", bootstrapper.c_str(), L"/silent /install",
+                                                        nullptr, SW_HIDE);
+                if (reinterpret_cast<INT_PTR>(launched) > 32) {
+                    MessageBoxW(nullptr,
+                                L"The WebView2 installer is running in the background. Restart GhostFrame after it "
+                                L"finishes.",
+                                L"GhostFrame", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+                    return;
+                }
+            }
+        }
         MessageBoxW(nullptr,
                     L"GhostFrame requires the Microsoft Edge WebView2 Runtime to display the overlay UI.\n\n"
                     L"Please install WebView2 Runtime from Microsoft (or re-run GhostFrame Setup).",

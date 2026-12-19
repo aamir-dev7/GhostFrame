@@ -13,6 +13,7 @@
 #include "crash_symbol_store.h"
 #include "common/logging/log_privacy.h"
 #include "common/logging/logging.h"
+#include "common/platform/ansi_path.h"
 #include "common/platform/secure_dll_loading.h"
 
 #include "crash_handler_internal.h"
@@ -39,8 +40,32 @@ MINIDUMPWRITEDUMP g_pMiniDumpWriteDump = NULL;
 
 void TraceCrash(const char* msg);
 
+// Absolute, module-relative default. A CWD-relative ".\logs" lets an elevated
+// process write crash dumps (and truncate files) inside a user-writable
+// directory when it is launched from one.
+std::string DefaultCrashDumpDirectory() {
+    HMODULE module = nullptr;
+    std::wstring directory;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&DefaultCrashDumpDirectory), &module) &&
+        module) {
+        wchar_t path[32768] = {};
+        const DWORD length = GetModuleFileNameW(module, path, static_cast<DWORD>(sizeof(path) / sizeof(path[0])));
+        if (length > 0 && length < sizeof(path) / sizeof(path[0])) {
+            const std::wstring full(path, length);
+            const size_t slash = full.find_last_of(L"\\/");
+            if (slash != std::wstring::npos)
+                directory = full.substr(0, slash + 1) + L"logs";
+        }
+    }
+    std::string narrow;
+    if (!directory.empty())
+        narrow = ce::ansi_path::CompatiblePath(directory);
+    return narrow.empty() ? std::string(".\\logs") : narrow;
+}
+
 std::string& CrashDumpDirectoryStorage() {
-    static std::string dumpDir = ".\\logs";
+    static std::string dumpDir = DefaultCrashDumpDirectory();
     return dumpDir;
 }
 

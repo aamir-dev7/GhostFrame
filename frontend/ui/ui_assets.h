@@ -140,6 +140,18 @@ inline std::wstring GetSideOverlayHtml() {
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 0 #050609;
     font-variant-numeric: tabular-nums;
   }
+  .update-pill {
+    display: none; align-items: center; gap: 5px;
+    padding: 4px 8px; border-radius: var(--r-sm);
+    font-size: 10px; font-weight: 700; letter-spacing: 0.4px; color: #bbf7d0;
+    background: linear-gradient(180deg, rgba(34, 197, 94, 0.22), rgba(34, 197, 94, 0.12));
+    border: 1px solid rgba(34, 197, 94, 0.45);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 0 #050609;
+    font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap;
+    animation: pulse 1.6s ease-in-out infinite;
+  }
+  .update-pill.show { display: inline-flex; }
+  .update-pill:hover { background: linear-gradient(180deg, rgba(34, 197, 94, 0.34), rgba(34, 197, 94, 0.18)); }
   .icon-btn {
     width: 30px; height: 30px; border-radius: var(--r-sm);
     display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
@@ -598,6 +610,16 @@ inline std::wstring GetSideOverlayHtml() {
     min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     font-size: 10.5px; font-weight: 600; color: var(--muted);
   }
+  .foot-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .check-update-btn {
+    flex-shrink: 0; padding: 4.5px 9.5px; border-radius: var(--r-sm);
+    background: linear-gradient(180deg, rgba(24, 28, 38, 0.95), rgba(14, 16, 23, 0.98));
+    border: 1px solid var(--line-hi); color: var(--text-2); cursor: pointer;
+    font-family: inherit; font-size: 10.5px; font-weight: 700; letter-spacing: 0.35px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06); white-space: nowrap;
+  }
+  .check-update-btn:hover { border-color: var(--accent-line); color: var(--text); }
+  .check-update-btn:disabled { opacity: 0.55; cursor: default; }
 
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -612,6 +634,7 @@ inline std::wstring GetSideOverlayHtml() {
       <div class="brand-title">Ghost<span>Frame</span></div>
     </div>
     <div class="head-right">
+      <button class="update-pill" id="ovUpdatePill" title="Update downloaded - click to restart and install" onclick="send({cmd:'install_update'})">Update <span id="ovUpdateVer"></span></button>
       <div class="hk-pill" id="ovHotkeyPill">ALT + Z</div>
       <button class="icon-btn" id="btnSettingsToggle" onclick="toggleSettingsView()" title="Settings &amp; Shortcuts">
         <img src="{{SETTINGS}}" alt="Settings" />
@@ -847,7 +870,10 @@ inline std::wstring GetSideOverlayHtml() {
   <div class="toast-bar" id="ovToast"><span id="ovToastTxt"></span></div>
 
   <div class="foot">
-    <div class="ready-pill init" id="ovReadyPill" title="Initializing recorder..."><span id="ovStatusLbl">Status :</span><span class="ready-dot"></span><span id="ovStateTxt"></span></div>
+    <div class="foot-left">
+      <div class="ready-pill init" id="ovReadyPill" title="Initializing recorder..."><span id="ovStatusLbl">Status :</span><span class="ready-dot"></span><span id="ovStateTxt"></span></div>
+      <button class="check-update-btn" id="ovCheckUpdate" onclick="checkForUpdate()" title="Check for a GhostFrame update">Check update</button>
+    </div>
     <div class="foot-keys" id="ovFootKeys">F9 Rec &middot; Ctrl+P Pause &middot; Ctrl+0 Shot</div>
   </div>
 </div>
@@ -866,6 +892,13 @@ let closeAnimTimer = null;
 
 function setHotkeyCaptureLock(active) {
   send({ cmd: 'set_hotkey_capture', active: !!active });
+}
+
+function checkForUpdate() {
+  const btn = document.getElementById('ovCheckUpdate');
+  if (btn) { btn.disabled = true; btn.textContent = 'Checking...'; }
+  send({ cmd: 'check_update' });
+  setTimeout(() => { if (btn) { btn.disabled = false; btn.textContent = 'Check update'; } }, 5000);
 }
 
 function cancelListeningHotkey() {
@@ -1467,6 +1500,8 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
   }
 
   document.getElementById('ovHotkeyPill').textContent = (s.hkSideOverlay || 'ALT+Z').replace(/\+/g, ' + ');
+  document.getElementById('ovUpdatePill').classList.toggle('show', !!s.updateReady);
+  document.getElementById('ovUpdateVer').textContent = s.updateVersion || '';
   document.getElementById('ovFootKeys').textContent =
     (s.hkRecord || 'F9') + ' Rec · ' + (s.hkPauseResume || 'Ctrl+P') + ' Pause · ' + (s.hkScreenshot || 'Ctrl+0') + ' Shot';
 

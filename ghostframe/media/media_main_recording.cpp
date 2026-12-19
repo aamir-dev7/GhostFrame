@@ -3,6 +3,8 @@
 #include <numeric>
 
 #include "common/capture/detached_live_state.h"
+#include "common/capture/encoder_capacity_cache.h"
+#include "common/capture/encoder_capacity_policy.h"
 
 void StampAvSyncStatus(AppConfig& config, const char* confidence, const char* reason, float resolvedMs,
                               bool usedAudioProbe) {
@@ -376,6 +378,59 @@ bool ApplyOriginalFpsFromCaptureDisplay(AppConfig& config) {
     config.video.fpsNumerator = numerator;
     config.video.fpsDenominator = denominator;
     return true;
+}
+
+void ApplyEncoderCapacityFpsGuard(AppConfig& config) {
+    // Last-resort output-rate guard: when a previous recording at this
+    // resolution and rate measured even the cheapest preset of its ladder
+    // running past the frame budget, no preset choice can save the configured
+    // rate - so start at the next standard rate down rather than repeat the
+    // overload. The user's config.ini is never rewritten; the guard applies
+    // the same way on every config reload, so it cannot oscillate.
+    if (config.video.fps <= 60 || config.video.useVFR) {
+        return;
+    }
+    std::vector<ce::capture::EncoderCapacityEntry> cache;
+    if (!ce::capture::LoadCapacityCache(cache) || cache.empty()) {
+        return;
+    }
+    const HMONITOR monitor = ResolveCaptureDisplayMonitor(config);
+    MONITORINFOEXW monitorInfo{};
+    monitorInfo.cbSize = sizeof(monitorInfo);
+    if (!monitor || !GetMonitorInfoW(monitor, &monitorInfo)) {
+        return;
+    }
+    const uint32_t width = static_cast<uint32_t>(monitorInfo.rcMonitor.right - monitorInfo.rcMonitor.left);
+    const uint32_t height = static_cast<uint32_t>(monitorInfo.rcMonitor.bottom - monitorInfo.rcMonitor.top);
+    const uint32_t fps = static_cast<uint32_t>(config.video.fps);
+    for (const ce::capture::EncoderCapacityEntry& entry : cache) {
+        if (entry.width != width || entry.height != height || entry.fps != fps ||
+            !ce::capture::EncodeOverrunsBudget(entry.encodeMsX100, fps)) {
+            continue;
+        }
+        if (!ce::capture::NextFasterPreset(entry.encoder, entry.preset).empty()) {
+            // A cheaper preset exists; the encoder-open preset guard handles
+            // that case without touching the frame rate.
+            continue;
+        }
+        // Halve the rate (floor 60) rather than jumping straight to the
+        // floor: a 240 fps request that only just overruns should record at
+        // 120, not 60. At 100 fps this still lands on 60.
+        const int reducedFps = std::max(60, static_cast<int>(fps) / 2);
+        LogWarn(
+            "[Media] CAPACITY GUARD: even the cheapest encoder preset (%s %s) overran its %.1fms budget at "
+            "%ux%u@%ufps in an earlier recording (mean %.2fms/frame); recording at %d fps instead "
+            "(config.ini is unchanged)",
+            entry.encoder.c_str(), entry.preset.c_str(), ce::capture::EncodeBudgetMs(fps), width, height, fps,
+            static_cast<double>(entry.encodeMsX100) / 100.0, reducedFps);
+        config.video.fps = reducedFps;
+        config.video.fpsNumerator = 0;
+        config.video.fpsDenominator = 0;
+        if (MediaState().pSharedMem) {
+            MediaState().pSharedMem->fpsLimiter.SetCaptureFps(config.video.fps);
+        }
+        return;
+    }
 }
 
 bool MediaEngineConfigEquals(const AppConfig& lhs, const AppConfig& rhs) {

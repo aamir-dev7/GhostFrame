@@ -191,15 +191,24 @@ public:
         }
         return retired_.empty();
     }
+    // Drains retired children until they exit. `progressMs` is only the logging
+    // cadence; `deadlineMs` is the real bound. On deadline the function returns
+    // false so a wedged helper cannot hang process shutdown forever - the caller
+    // keeps ownership instead.
     template <typename Progress>
-    bool DrainUntilExited(uint32_t progressMs, Progress&& progress) {
+    bool DrainUntilExited(uint32_t progressMs, Progress&& progress, uint32_t deadlineMs = 60000) {
         const uint64_t start = effects_.NowMs();
+        const uint64_t deadline = start + deadlineMs;
         uint64_t nextReport = start + progressMs;
         while (true) {
             CollectRetired();
             if (retired_.empty())
                 return true;
             const uint64_t now = effects_.NowMs();
+            if (now >= deadline) {
+                progress(now - start);
+                return false;
+            }
             if (now >= nextReport) {
                 progress(now - start);
                 nextReport = now + progressMs;
@@ -208,7 +217,9 @@ public:
             waiting.reserve(retired_.size());
             for (const auto& child : retired_)
                 waiting.push_back(child.process);
-            const auto result = effects_.Wait(waiting.data(), waiting.size(), static_cast<uint32_t>(nextReport - now));
+            const uint64_t waitUntil = nextReport < deadline ? nextReport : deadline;
+            const uint32_t waitMs = static_cast<uint32_t>(waitUntil > now ? waitUntil - now : 1);
+            const auto result = effects_.Wait(waiting.data(), waiting.size(), waitMs);
             if (result == ChildWait::Messages)
                 effects_.PumpMessages();
             if (result == ChildWait::Failed)

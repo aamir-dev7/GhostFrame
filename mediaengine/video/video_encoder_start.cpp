@@ -216,6 +216,7 @@ void VideoEncoder::BeginDeferredRecording() {
     liveOutputFailed.store(false, std::memory_order_relaxed);
     outputIoAbort.store(false, std::memory_order_relaxed);
     outputIoDeadlineMs.store(0, std::memory_order_relaxed);
+    lastDiskSpaceCheckMs.store(0, std::memory_order_relaxed);
     encodedDurationUs.store(0, std::memory_order_relaxed);
     lastAssignedVideoPts = -1;
     lastFrameDeferred.store(false, std::memory_order_relaxed);

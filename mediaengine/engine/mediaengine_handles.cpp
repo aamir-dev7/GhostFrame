@@ -1,6 +1,7 @@
 #include "mediaengine_handles.h"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <iterator>
@@ -163,8 +164,20 @@ std::unique_ptr<MediaEngineInstance> RetireMediaEngineInstance(MediaEngineHandle
     if (expected == 0 || !slot.generation.compare_exchange_strong(expected, 0))
         return nullptr;
     slot.retiring.store(true);
-    g_pinsReleased.wait(lock, [&slot] { return slot.pins.load() == 0; });
+    // Bounded: a pin that can never be released (e.g. HoldPipeline on one
+    // thread, ReleasePipelineHold on another, or a thread that exited while
+    // holding it) must not hang MediaEngine_Destroy forever. On timeout the
+    // slot stays dead (generation was cleared) and the instance is leaked
+    // rather than freed under a live user.
+    const bool released = g_pinsReleased.wait_for(lock, std::chrono::seconds(10),
+                                                  [&slot] { return slot.pins.load() == 0; });
     slot.retiring.store(false);
+    if (!released) {
+        DLL_Log("[MediaEngine] Retiring handle 0x%llX timed out with %u pin(s) still held; leaking the instance "
+                "instead of waiting forever",
+                static_cast<unsigned long long>(handle), slot.pins.load());
+        return nullptr;
+    }
     MediaEngineInstance* instance = slot.instance;
     slot.instance = nullptr;
     return std::unique_ptr<MediaEngineInstance>(instance);

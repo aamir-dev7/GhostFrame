@@ -144,7 +144,7 @@ public:
                     static_cast<unsigned long long>(elapsedMs), lifecycle_.HasRetired(ChildRole::Inject),
                     finalizations_.Tracked(), lifecycle_.HasRetired(ChildRole::Logger),
                     lifecycle_.HasRetired(ChildRole::Sensors));
-        });
+        }, 60000);
         if (drained && auxiliaryShutdown_) {
             CloseHandle(auxiliaryShutdown_);
             auxiliaryShutdown_ = nullptr;

@@ -126,6 +126,7 @@ bool VideoEncoder::SendFrameToEncoder(AVFrame* frame, ce::media::gpu_stage::Path
 bool VideoEncoder::SendFrameNow(AVFrame* frame, ce::media::gpu_stage::Path path, const char* label, AVPacket* pkt,
                                 int* packetCount, bool logPacketDebug, bool probeSend) {
     int drained = DrainEncoderPackets(pkt, label, logPacketDebug);
+    const uint64_t encoderServiceBeforeUs = encoderSendAccumUs + encoderReceiveAccumUs;
     bool firstSend = probeSend;
     auto timedSend = [&]() {
         if (firstSend) {
@@ -179,6 +180,11 @@ bool VideoEncoder::SendFrameNow(AVFrame* frame, ce::media::gpu_stage::Path path,
         }
         encoderInFlightPeak = std::max(encoderInFlightPeak, GetEncoderInFlightFrames());
         drained += DrainEncoderPackets(pkt, label, logPacketDebug);
+        // Capacity-guard telemetry: encoder-side service time only (send +
+        // receive), never the mux/disk time spent inside the packet callback.
+        const uint64_t encoderServiceAfterUs = encoderSendAccumUs + encoderReceiveAccumUs;
+        capacityEncodeUsTotal += encoderServiceAfterUs - encoderServiceBeforeUs;
+        ++capacityEncodeSamples;
     }
     if (packetCount)
         *packetCount += drained;

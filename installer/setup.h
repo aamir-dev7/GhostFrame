@@ -33,7 +33,6 @@ inline constexpr wchar_t kHomepage[] = L"https://github.com/aamir-dev7/GhostFram
 inline constexpr wchar_t kInstallFolderName[] = L"GhostFrame";
 inline constexpr wchar_t kAppExe[] = L"GhostFrame.exe";
 inline constexpr wchar_t kUninstallerExe[] = L"GhostFrame_uninstall.exe";
-inline constexpr wchar_t kManifestFile[] = L"GhostFrame_install.manifest";
 inline constexpr wchar_t kShortcutName[] = L"GhostFrame.lnk";
 inline constexpr wchar_t kServiceName[] = L"GhostFrameElevation";
 inline constexpr wchar_t kTrayWindowClass[] = L"GhostFrameTray";

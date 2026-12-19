@@ -1401,6 +1401,16 @@ void GhostFrameUi::HandleWebCommand(const std::string& jsonUtf8) {
         SyncFromRuntime();
         return;
     }
+    if (cmd == "install_update") {
+        if (callbacks_.onInstallUpdate)
+            callbacks_.onInstallUpdate();
+        return;
+    }
+    if (cmd == "check_update") {
+        if (callbacks_.onCheckUpdate)
+            callbacks_.onCheckUpdate();
+        return;
+    }
     if (cmd == "toggle_record") {
         // Fire the start/toggle immediately and reflect the engine's answer in
         // the same sync. A refusal must never leave the drawer stuck on
@@ -2033,6 +2043,11 @@ std::string GhostFrameUi::BuildStateJson(const char* optionalToast) {
         j += "}";
     }
     j += "]";
+    const bool updateReadyNow = callbacks_.updateReady && callbacks_.updateReady();
+    const std::string updateVersionNow =
+        updateReadyNow && callbacks_.updateVersion ? callbacks_.updateVersion() : std::string();
+    j += ",\"updateReady\":" + std::string(updateReadyNow ? "true" : "false");
+    j += ",\"updateVersion\":\"" + EscapeJson(updateVersionNow) + "\"";
     if (optionalToast && *optionalToast) {
         j += ",\"toast\":\"" + EscapeJson(optionalToast) + "\"";
     }

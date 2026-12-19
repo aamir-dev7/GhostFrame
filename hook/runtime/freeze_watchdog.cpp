@@ -105,24 +105,13 @@ std::string DescribeDialog(const DialogInfo& info) {
 
 }  // namespace
 
-FreezeWatchdog::FreezeWatchdog() noexcept : worker_(&HookIsShuttingDown), processId_(GetCurrentProcessId()) {
-    try {
-    char name[MAX_PATH] = {0};
-    GetModuleFileNameA(nullptr, name, MAX_PATH);
-    processName_ = std::filesystem::path(name).filename().string();
-    InitializeDbgHelp();
-    } catch (...) {
-        processName_.clear();
-    }
-}
+FreezeWatchdog::FreezeWatchdog() noexcept : worker_(&HookIsShuttingDown), processId_(GetCurrentProcessId()) {}
 
 FreezeWatchdog::~FreezeWatchdog() {
     Stop();
-    if (hDbgHelp_) {
-        FreeLibrary(hDbgHelp_);
-        hDbgHelp_ = nullptr;
-        pMiniDumpWriteDump_ = nullptr;
-    }
+    // dbghelp is deliberately never unloaded here: this destructor runs during
+    // process/DLL teardown under the loader lock, and FreeLibrary there can
+    // deadlock. The OS reclaims the module at process exit.
 }
 
 bool FreezeWatchdog::InitializeDbgHelp() {
@@ -153,6 +142,24 @@ bool FreezeWatchdog::InitializeDbgHelp() {
 bool FreezeWatchdog::Start(double timeoutSeconds) {
     if (running_.exchange(true)) {
         return false;
+    }
+
+    // Resolve the process name here (hook thread, no loader lock) instead of in
+    // the global constructor, which runs inside DllMain.
+    if (processName_.empty()) {
+        wchar_t name[MAX_PATH] = {};
+        if (GetModuleFileNameW(nullptr, name, MAX_PATH) > 0) {
+            const wchar_t* leaf = wcsrchr(name, L'\\');
+            const wchar_t* file = leaf ? leaf + 1 : name;
+            const int needed = WideCharToMultiByte(CP_UTF8, 0, file, -1, nullptr, 0, nullptr, nullptr);
+            if (needed > 1) {
+                processName_.resize(static_cast<size_t>(needed));
+                WideCharToMultiByte(CP_UTF8, 0, file, -1, processName_.data(), needed, nullptr, nullptr);
+                processName_.pop_back();  // drop the terminator
+            }
+        }
+        if (processName_.empty())
+            processName_ = "process";
     }
 
     if (!dbgHelpInitialized_) {

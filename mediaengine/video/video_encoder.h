@@ -280,6 +280,7 @@ private:
     std::atomic<bool> liveOutputFailed{false};
     std::atomic<bool> outputIoAbort{false};
     std::atomic<uint64_t> outputIoDeadlineMs{0};
+    std::atomic<uint64_t> lastDiskSpaceCheckMs{0};
     std::mutex outputIoCancelMutex;
     HANDLE outputIoThread = nullptr;
     size_t liveQueueLimitBytes = 1024 * 1024;
@@ -384,6 +385,11 @@ private:
     int64_t lastAssignedVideoPts = -1;
     std::atomic<int64_t>& lastEncodeTimeUs;
     std::atomic<int64_t>& lastFenceWaitUs;
+    // Capacity guard accounting: mean encode time and the preset this output
+    // opened with feed the cache that informs the next recording's preset.
+    uint64_t capacityEncodeUsTotal = 0;
+    uint32_t capacityEncodeSamples = 0;
+    std::string lastOpenedPreset;
     std::unordered_map<int64_t, int64_t> encoderSubmitQpcByPts;
     uint64_t encoderSendAccumUs = 0;
     uint64_t encoderSendCalls = 0;

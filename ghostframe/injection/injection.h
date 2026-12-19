@@ -63,6 +63,10 @@ public:
   void SweepRunningNgxUpdatersIfDisabled(const char *reason);
 
   bool ValidateDllSecurity(const std::wstring &dllPath);
+  // True when the DLL byte-matches the SHA-256 the installer recorded in
+  // GhostFrame_install.manifest. Used to accept unsigned payload DLLs in
+  // production builds instead of disabling injection entirely.
+  bool VerifyInstalledDllDigest(const std::wstring &dllPath);
   bool VerifyDLLSignature(
       const std::wstring &dllPath,
       bool logFailures = true);

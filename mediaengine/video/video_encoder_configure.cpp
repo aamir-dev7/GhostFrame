@@ -45,6 +45,7 @@ bool VideoEncoder::Init(const VideoConfig& config, int frameWidth, int frameHeig
     liveOutputFailed.store(false, std::memory_order_relaxed);
     outputIoAbort.store(false, std::memory_order_relaxed);
     outputIoDeadlineMs.store(0, std::memory_order_relaxed);
+    lastDiskSpaceCheckMs.store(0, std::memory_order_relaxed);
     liveQueueLimitBytes = 1024 * 1024;
     hdrPacketMetadataLogged = false;
 

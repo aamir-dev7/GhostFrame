@@ -82,11 +82,19 @@ DWORD WINAPI DumpWorker(LPVOID lpParam) {
     snprintf(dumpFileName, sizeof(dumpFileName), "crash_%s.dmp", buf);
 
     char dumpPath[MAX_PATH];
-    snprintf(dumpPath, sizeof(dumpPath), "%s\\%s", dumpDir.c_str(), dumpFileName);
+    if (snprintf(dumpPath, sizeof(dumpPath), "%s\\%s", dumpDir.c_str(), dumpFileName) >=
+        static_cast<int>(sizeof(dumpPath))) {
+        TraceCrash("Dump path is too long; refusing to write the crash dump");
+        return 0;
+    }
 
     const std::string tempDumpFileName = ce::crash_dump_policy::BuildInProgressDumpFileName(dumpFileName);
     char tempDumpPath[MAX_PATH];
-    snprintf(tempDumpPath, sizeof(tempDumpPath), "%s\\%s", dumpDir.c_str(), tempDumpFileName.c_str());
+    if (snprintf(tempDumpPath, sizeof(tempDumpPath), "%s\\%s", dumpDir.c_str(), tempDumpFileName.c_str()) >=
+        static_cast<int>(sizeof(tempDumpPath))) {
+        TraceCrash("In-progress dump path is too long; refusing to write the crash dump");
+        return 0;
+    }
 
     const bool foreignOverlayLoaded = IsForeignOverlayLoadedForCrashDump();
     if (ce::crash_dump_policy::ShouldPreferExternalCrashDumpHelper(foreignOverlayLoaded,
@@ -131,8 +139,16 @@ DWORD WINAPI DumpWorker(LPVOID lpParam) {
         }
     }
 
-    DeleteFileA(tempDumpPath);
-    HANDLE hFile = CreateFileA(tempDumpPath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
+    const DWORD dumpDirAttributes = GetFileAttributesA(dumpDir.c_str());
+    if (dumpDirAttributes != INVALID_FILE_ATTRIBUTES && (dumpDirAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        TraceCrash("Dump directory is a reparse point; refusing to write the crash dump there");
+        return 0;
+    }
+
+    // CREATE_NEW, not CREATE_ALWAYS: a file (or junction) planted at the
+    // in-progress name must never be truncated or written through. The name is
+    // unique per crash (timestamp, pid, tid).
+    HANDLE hFile = CreateFileA(tempDumpPath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW,
                                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, NULL);
 
     if (hFile == INVALID_HANDLE_VALUE) {
@@ -377,7 +393,7 @@ LONG WINAPI CrashHandlerExceptionFilter(EXCEPTION_POINTERS* pExceptionPointers) 
         }
 
         if (g_pMiniDumpWriteDump) {
-            HANDLE hFile = CreateFileA(dumpPath, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+            HANDLE hFile = CreateFileA(dumpPath, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_NEW,
                                        FILE_ATTRIBUTE_NORMAL, NULL);
             if (hFile != INVALID_HANDLE_VALUE) {
                 MINIDUMP_EXCEPTION_INFORMATION mdei;

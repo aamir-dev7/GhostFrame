@@ -322,6 +322,7 @@ bool MediaProcessSession::ensureMediaEngineReady() {
     }
     ApplyAutoDetectedRenderLatencyToConfig(config);
     ApplyOriginalFpsFromCaptureDisplay(config);
+    ApplyEncoderCapacityFpsGuard(config);
 
     if (!ce::mediaengine_api::MediaEngine_Init(MediaState().engine, &config)) {
         LogError("[Media] Failed to initialize MediaEngine");
@@ -570,11 +571,16 @@ bool StartRecording(AppConfig& config) {
                                         useScreenGrab ? "screen-grab recording path" : "inject recording path");
     SetCaptureRequestedState(true);
 
-    if (ApplyOriginalFpsFromCaptureDisplay(config)) {
-        LogInfo("[Media] Original FPS: reloading encoder config with resolved %d fps (%d/%d)", config.video.fps,
-                config.video.fpsNumerator, config.video.fpsDenominator);
-        if (ce::mediaengine_api::MediaEngine_ReloadConfig && MediaState().engine) {
-            ce::mediaengine_api::MediaEngine_ReloadConfig(MediaState().engine, &config);
+    {
+        const int fpsBeforeGuard = config.video.fps;
+        const bool fpsResolved = ApplyOriginalFpsFromCaptureDisplay(config);
+        ApplyEncoderCapacityFpsGuard(config);
+        if (fpsResolved || config.video.fps != fpsBeforeGuard) {
+            LogInfo("[Media] Original FPS: reloading encoder config with resolved %d fps (%d/%d)", config.video.fps,
+                    config.video.fpsNumerator, config.video.fpsDenominator);
+            if (ce::mediaengine_api::MediaEngine_ReloadConfig && MediaState().engine) {
+                ce::mediaengine_api::MediaEngine_ReloadConfig(MediaState().engine, &config);
+            }
         }
     }
 

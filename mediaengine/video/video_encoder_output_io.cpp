@@ -4,9 +4,15 @@
 #include "mediaengine/audio/audio_encoder.h"
 
 #include <io.h>
+#include <cerrno>
 
 namespace {
 constexpr uint64_t kOutputIoDeadlineMs = 15000;
+// Refuse to start on a nearly-full volume, and stop cleanly during recording
+// before the muxer runs out mid-cluster.
+constexpr uint64_t kMinFreeBytesAtStart = 1024ull * 1024ull * 1024ull;
+constexpr uint64_t kMinFreeBytesWhileRecording = 256ull * 1024ull * 1024ull;
+constexpr uint64_t kDiskSpaceCheckIntervalMs = 5000;
 }
 
 std::string VideoEncoder::OutputTargetForLog() const {
@@ -73,12 +79,46 @@ int VideoEncoder::InterruptOutputIo(void* opaque) {
         return 1;
     }
     const uint64_t deadline = self->outputIoDeadlineMs.load(std::memory_order_acquire);
-    return (deadline != 0 && GetTickCount64() >= deadline) ? 1 : 0;
+    if (deadline != 0 && GetTickCount64() >= deadline) {
+        return 1;
+    }
+    // Disk-space guard. A full volume kills the muxer mid-cluster, so stop the
+    // output IO through the same clean-abort path the deadline uses and let
+    // finalization keep what was written. Throttled; a failed query (network
+    // volume, denied path) simply means no guard.
+    const uint64_t now = GetTickCount64();
+    uint64_t lastCheck = self->lastDiskSpaceCheckMs.load(std::memory_order_relaxed);
+    if (now - lastCheck >= kDiskSpaceCheckIntervalMs &&
+        self->lastDiskSpaceCheckMs.compare_exchange_strong(lastCheck, now, std::memory_order_relaxed)) {
+        if (self->outputReservation) {
+            ULARGE_INTEGER freeBytes{};
+            if (GetDiskFreeSpaceExW(self->outputReservation.Path().parent_path().c_str(), &freeBytes, nullptr,
+                                   nullptr) &&
+                freeBytes.QuadPart < kMinFreeBytesWhileRecording) {
+                self->outputIoAbort.store(true, std::memory_order_release);
+                DLL_Log("[VideoEncoder] Output volume is nearly full (%llu MB free); aborting output IO so the "
+                        "recording can be finalized",
+                        static_cast<unsigned long long>(freeBytes.QuadPart / (1024ull * 1024ull)));
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 int VideoEncoder::OpenOutputIo(AVDictionary** ) {
     if (!fmtCtx) {
         return AVERROR(EINVAL);
+    }
+    if (outputReservation) {
+        ULARGE_INTEGER freeBytes{};
+        if (GetDiskFreeSpaceExW(outputReservation.Path().parent_path().c_str(), &freeBytes, nullptr, nullptr) &&
+            freeBytes.QuadPart < kMinFreeBytesAtStart) {
+            DLL_Log("[VideoEncoder] Refusing to start: output volume has only %llu MB free (need at least %llu MB)",
+                    static_cast<unsigned long long>(freeBytes.QuadPart / (1024ull * 1024ull)),
+                    static_cast<unsigned long long>(kMinFreeBytesAtStart / (1024ull * 1024ull)));
+            return AVERROR(ENOSPC);
+        }
     }
     const std::filesystem::path stagingPath =
         outputReservation ? outputReservation.Path() : std::filesystem::path(outputFilename);

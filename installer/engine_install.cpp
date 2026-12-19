@@ -15,7 +15,11 @@
 #include "setup.h"
 #include "filesystem_guard.h"
 
+#include "common/crypto/sha256.h"
+
 #include <algorithm>
+#include <map>
+#include <string>
 
 namespace ce::setup {
 namespace {
@@ -92,6 +96,37 @@ void Fail(InstallResult& result, const std::wstring& message) {
     Log("install failed: %s", Narrow(message).c_str());
 }
 
+// Best effort: the setup ships Microsoft's WebView2 evergreen bootstrapper.
+// Setup is elevated at this point, so a successful run installs it per machine
+// and the Alt+Z drawer works on a clean or debloated PC instead of only
+// producing a warning.
+bool TryInstallWebView2(const std::wstring& directory) {
+    const std::wstring bootstrapper = JoinPath(directory, L"MicrosoftEdgeWebview2Setup.exe");
+    if (!PathExists(bootstrapper))
+        return false;
+    std::wstring commandText = L"\"" + bootstrapper + L"\" /silent /install";
+    std::vector<wchar_t> command(commandText.begin(), commandText.end());
+    command.push_back(L'\0');
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(bootstrapper.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                        directory.c_str(), &startup, &process)) {
+        Log("webview2: bootstrapper could not start (error %lu)", GetLastError());
+        return false;
+    }
+    const DWORD waited = WaitForSingleObject(process.hProcess, 5 * 60 * 1000);
+    DWORD exitCode = ERROR_TIMEOUT;
+    if (waited == WAIT_OBJECT_0)
+        GetExitCodeProcess(process.hProcess, &exitCode);
+    else
+        TerminateProcess(process.hProcess, ERROR_TIMEOUT);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    Log("webview2: bootstrapper finished (wait=%lu exit=%lu)", waited, exitCode);
+    return waited == WAIT_OBJECT_0 && (exitCode == 0 || exitCode == 1638 || exitCode == 3010);
+}
+
 // Everything past the point of no return: registration reports warnings only.
 void RegisterInstallation(const InstallRequest& request, const std::wstring& directory,
                           const std::wstring& previousDirectory, uint64_t totalBytes,
@@ -159,13 +194,20 @@ void RegisterInstallation(const InstallRequest& request, const std::wstring& dir
         DWORD bytes = sizeof(ver);
         return RegGetValueW(root, subkey, L"pv", RRF_RT_REG_SZ, nullptr, ver, &bytes) == ERROR_SUCCESS && ver[0] != L'\0';
     };
-    const bool hasWebView2 =
-        hasWebView2Key(HKEY_LOCAL_MACHINE,
-                       L"SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}") ||
-        hasWebView2Key(HKEY_LOCAL_MACHINE,
-                       L"SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}") ||
-        hasWebView2Key(HKEY_CURRENT_USER,
-                       L"Software\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}");
+    const auto detectWebView2 = [&]() {
+        return hasWebView2Key(HKEY_LOCAL_MACHINE,
+                              L"SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}") ||
+               hasWebView2Key(HKEY_LOCAL_MACHINE,
+                              L"SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}") ||
+               hasWebView2Key(HKEY_CURRENT_USER,
+                              L"Software\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}");
+    };
+    bool hasWebView2 = detectWebView2();
+    if (!hasWebView2) {
+        Log("webview2: runtime not detected; running the bundled bootstrapper");
+        TryInstallWebView2(directory);
+        hasWebView2 = detectWebView2();
+    }
     if (!hasWebView2) {
         warn(L"Microsoft Edge WebView2 Runtime was not detected. The Alt+Z overlay requires the WebView2 Evergreen "
              L"Runtime (developer.microsoft.com/microsoft-edge/webview2).");
@@ -393,7 +435,15 @@ InstallResult RunInstall(PayloadReader& payload, const InstallRequest& request, 
     }
     std::vector<std::string> manifestFiles = shipped;
     std::sort(manifestFiles.begin(), manifestFiles.end());
-    const std::string manifest = SerializeManifest(kVersionUtf8, manifestFiles);
+    // Record each installed file's SHA-256 so the injection path can verify a
+    // payload DLL is the genuine installer output when it has no signature.
+    ce::setup::ManifestDigests manifestDigests;
+    for (const std::string& file : manifestFiles) {
+        const std::string digest = ce::crypto::FileSha256Hex(JoinPath(directory, Widen(file)));
+        if (!digest.empty())
+            manifestDigests.emplace(AsciiLowerCopy(file), digest);
+    }
+    const std::string manifest = SerializeManifest(kVersionUtf8, manifestFiles, manifestDigests);
     if (!WriteFileAtomically(JoinPath(directory, kManifestFile), manifest.data(), manifest.size(), true, &error))
         result.warnings.push_back(L"The file list could not be written, so Uninstall cannot remove every file: " +
                                   ErrorText(error));

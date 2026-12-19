@@ -134,21 +134,36 @@ bool MediaEngine::StartRecording() {
             }
             DLL_Log("[StartAudio] trackEncoders: %zu unique from %d owners (%d shared), %zu sources",
                     trackEncoders.size(), encCount, shmCount, audioSources.size());
-            if (startedCount > 0) {
-                if (!StartAudioThread()) {
-                    recording = false;
-                    for (auto* encoder : trackEncoders) {
-                        if (encoder) {
-                            encoder->Stop();
-                        }
+            if (startedCount == 0) {
+                // An audio-only recording with no live source would be an empty
+                // file reported as a success. Fail it with the same cleanup the
+                // worker-start failure below uses.
+                recording = false;
+                for (auto* encoder : trackEncoders) {
+                    if (encoder) {
+                        encoder->Stop();
                     }
-                    if (audioOnlyFmtCtx) {
-                        audioOnlyTrailerSucceeded = av_write_trailer(audioOnlyFmtCtx) >= 0;
-                        CleanupAudioOnlyMuxer();
-                    }
-                    DLL_Log("MediaEngine: Audio-only recording start failed because the audio worker could not start");
-                    return false;
                 }
+                if (audioOnlyFmtCtx) {
+                    audioOnlyTrailerSucceeded = av_write_trailer(audioOnlyFmtCtx) >= 0;
+                    CleanupAudioOnlyMuxer();
+                }
+                DLL_Log("MediaEngine: Audio-only recording start failed: no audio source could be started");
+                return false;
+            }
+            if (!StartAudioThread()) {
+                recording = false;
+                for (auto* encoder : trackEncoders) {
+                    if (encoder) {
+                        encoder->Stop();
+                    }
+                }
+                if (audioOnlyFmtCtx) {
+                    audioOnlyTrailerSucceeded = av_write_trailer(audioOnlyFmtCtx) >= 0;
+                    CleanupAudioOnlyMuxer();
+                }
+                DLL_Log("MediaEngine: Audio-only recording start failed because the audio worker could not start");
+                return false;
             }
 
             DLL_Log("MediaEngine: Audio-only recording started (%d audio source(s))", startedCount);
@@ -349,7 +364,8 @@ bool MediaEngine::StartRecording() {
                 } else if (src.capture) {
                     bool isLoopback = (src.sourceType == AudioConfig::SystemAudio);
                     started = src.capture->Start(src.config.device, isLoopback);
-                    DLL_Log("MediaEngine: Audio source started (track=%d, type=%d)", src.track, (int)src.sourceType);
+                    if (started)
+                        DLL_Log("MediaEngine: Audio source started (track=%d, type=%d)", src.track, (int)src.sourceType);
                 }
 
                 if (started) {
@@ -368,6 +384,9 @@ bool MediaEngine::StartRecording() {
                 if (!StartAudioThread()) {
                     DLL_Log("MediaEngine: Audio worker unavailable; continuing video recording without live audio");
                 }
+            } else if (!audioSources.empty()) {
+                DLL_Log("MediaEngine: WARNING - no audio source could be started; video recording continues without "
+                        "audio");
             }
         }
 

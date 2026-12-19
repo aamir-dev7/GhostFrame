@@ -287,8 +287,10 @@ bool MediaProcessSession::applyPendingWgcRetarget() {
         currentCapturedMonitorStableId = previousCapturedMonitorStableId;
         currentTargetPrefersInject = previousTargetPrefersInject;
         SetPreferredScreenGrab(previousPreferredScreenGrab);
-        if (restartActiveCapture)
+        if (restartActiveCapture) {
             ApplyOriginalFpsFromCaptureDisplay(config);
+            ApplyEncoderCapacityFpsGuard(config);
+        }
         if (restartActiveCapture && !StartWgcRecordingCapture(config)) {
             LogError("[Media] WGC retarget rollback failed to restart previous source (%s)", failureReason);
             return false;
@@ -398,11 +400,16 @@ bool MediaProcessSession::applyPendingWgcRetarget() {
                                     !retargetExe.empty() ? retargetExe : identity.imageName, identity.imagePath);
             }
         }
-        if (ApplyOriginalFpsFromCaptureDisplay(config)) {
-            LogInfo("[Media] Original FPS: retarget resolved %d fps (%d/%d)", config.video.fps,
-                    config.video.fpsNumerator, config.video.fpsDenominator);
-            if (ce::mediaengine_api::MediaEngine_ReloadConfig && MediaState().engine)
-                ce::mediaengine_api::MediaEngine_ReloadConfig(MediaState().engine, &config);
+        {
+            const int fpsBeforeGuard = config.video.fps;
+            const bool fpsResolved = ApplyOriginalFpsFromCaptureDisplay(config);
+            ApplyEncoderCapacityFpsGuard(config);
+            if (fpsResolved || config.video.fps != fpsBeforeGuard) {
+                LogInfo("[Media] Original FPS: retarget resolved %d fps (%d/%d)", config.video.fps,
+                        config.video.fpsNumerator, config.video.fpsDenominator);
+                if (ce::mediaengine_api::MediaEngine_ReloadConfig && MediaState().engine)
+                    ce::mediaengine_api::MediaEngine_ReloadConfig(MediaState().engine, &config);
+            }
         }
         if (!StartWgcRecordingCapture(config)) {
             LogError("[Media] Failed to start replacement WGC capture");

@@ -2,6 +2,8 @@
 #include "common/logging/log_meter.h"
 #include "hook/runtime/hook_clock.h"
 
+#include <algorithm>
+
 
 void DX9Capture::CaptureFrame(IDirect3DDevice9* device,  IDirect3DSurface9* backBuffer) {
 
@@ -321,18 +323,31 @@ void DX9Capture::CaptureFrame(IDirect3DDevice9* device,  IDirect3DSurface9* back
                 if (SUCCEEDED(lockResult)) {
                     int slot = idx % 2;
                     ShmemBuffer* shmBuf = g_IPC ? g_IPC->GetShmem() : nullptr;
-                    if (shmBuf && shmBuf->slot_size > 0) {
+                    D3DSURFACE_DESC surfaceDesc{};
+                    if (shmBuf && shmBuf->slot_size > 0 &&
+                        SUCCEEDED(shmemSurfaces[idx]->GetDesc(&surfaceDesc))) {
                         uint32_t copyW = width;
                         uint32_t copyH = height;
                         if (copyW > shmBuf->max_width)
                             copyW = shmBuf->max_width;
                         if (copyH > shmBuf->max_height)
                             copyH = shmBuf->max_height;
+                        // Runtime sizes can contradict a stale backbuffer or a
+                        // resize: never read past the locked row and never write
+                        // past the shared slot.
+                        if (copyW > surfaceDesc.Width)
+                            copyW = surfaceDesc.Width;
+                        if (copyH > surfaceDesc.Height)
+                            copyH = surfaceDesc.Height;
+                        if (copyW > rect.Pitch / 4)
+                            copyW = rect.Pitch / 4;
+                        const uint32_t dstPitch = copyW * 4;
+                        if (dstPitch != 0)
+                            copyH = static_cast<uint32_t>(std::min<uint64_t>(copyH, shmBuf->slot_size / dstPitch));
 
-                        uint8_t* dst = shmBuf->GetData(slot);
+                        uint8_t* dst = (copyW != 0 && copyH != 0) ? shmBuf->GetData(slot) : nullptr;
                         if (dst) {
                             uint8_t* src = (uint8_t*)rect.pBits;
-                            uint32_t dstPitch = copyW * 4;
 
                             for (uint32_t y = 0; y < copyH; y++) {
                                 memcpy(dst + (y * dstPitch), src + (y * rect.Pitch), dstPitch);

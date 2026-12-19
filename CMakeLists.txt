@@ -98,6 +98,7 @@ set(GF_FFMPEG_LIBS
     vpx.lib
     dav1d.lib
     zs.lib
+    vpl.lib
     secur32.lib
     ncrypt.lib
     crypt32.lib
@@ -178,6 +179,10 @@ set_source_files_properties(
     "${CMAKE_SOURCE_DIR}/elevationservice/service.rc"
     PROPERTIES OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/ghostframe/config.ini.template"
 )
+# The manifest is embedded through the .rc: without this dependency an edited
+# manifest silently does not reach GhostFrame.exe.
+set_property(SOURCE "${CMAKE_SOURCE_DIR}/ghostframe/ghostframe.rc" APPEND PROPERTY OBJECT_DEPENDS
+    "${CMAKE_SOURCE_DIR}/ghostframe/ghostframe.manifest")
 add_executable(GhostFrame WIN32
     ${FRONTEND_SOURCES}
     "${CMAKE_SOURCE_DIR}/ghostframe/app/main_entry.cpp"
@@ -347,3 +352,20 @@ add_executable(ghostframe_setup_stub WIN32
 )
 target_compile_definitions(ghostframe_setup_stub PRIVATE UNICODE _UNICODE)
 target_link_libraries(ghostframe_setup_stub PRIVATE user32.lib gdi32.lib advapi32.lib shell32.lib ole32.lib uuid.lib userenv.lib)
+
+# The setup stub and the uninstaller run before the VC++ runtime exists on a
+# clean PC (the runtime is only inside their own payload), so they use the
+# static CRT. Their sources are compiled per target, so no object is shared
+# between a /MT and a /MD binary.
+set_target_properties(GhostFrame_uninstall ghostframe_setup_stub PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded")
+
+# Deploy the redistributable CRT app-local next to the runtime binaries: an
+# installed or portable copy then starts on a PC that never installed the
+# VC++ 2015-2022 redistributable. vcvars provides VCToolsRedistDir.
+if(DEFINED ENV{VCToolsRedistDir})
+    file(GLOB GF_CRT_REDIST_DLLS "$ENV{VCToolsRedistDir}/x64/Microsoft.VC*.CRT/*.dll")
+    foreach(_crt ${GF_CRT_REDIST_DLLS})
+        add_custom_command(TARGET GhostFrame POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_crt}" "$<TARGET_FILE_DIR:GhostFrame>")
+    endforeach()
+endif()

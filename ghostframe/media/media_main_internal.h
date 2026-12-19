@@ -173,6 +173,7 @@ uint32_t GetInitialWgcCfrTargetFps(const VideoConfig& video);
 // Resolves the captured display's refresh rate into config.video when original FPS is
 // selected. Returns true when the effective fps/rational changed.
 bool ApplyOriginalFpsFromCaptureDisplay(AppConfig& config);
+void ApplyEncoderCapacityFpsGuard(AppConfig& config);
 
 uint32_t SaturatingToUint32(uint64_t value);
 

@@ -563,7 +563,14 @@ bool MediaEngine::AudioLoopIteration(AudioLoopState& s) {
                 lastAudioWorkerIteration = std::chrono::steady_clock::now();
                 audioWorkerSchedulingDiagnosticsArmTime = lastAudioWorkerIteration + std::chrono::seconds(1);
                 appliedAudioResetGeneration = requestedResetGeneration;
-                audioResetAcknowledgedGeneration.store(requestedResetGeneration, std::memory_order_release);
+                {
+                    // Publish the acknowledgement under the mutex the waiter
+                    // sleeps on. Notifying without it can be lost between the
+                    // waiter's predicate check and its block, which wedges the
+                    // recording start handshake forever.
+                    std::lock_guard<std::mutex> lock(audioDrainMutex);
+                    audioResetAcknowledgedGeneration.store(requestedResetGeneration, std::memory_order_release);
+                }
                 audioDrainCv.notify_all();
             }
 

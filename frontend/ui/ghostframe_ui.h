@@ -28,6 +28,12 @@ public:
         std::function<void()> onOpenConfig;
         std::function<void()> onExitRequested;
         std::function<void(const std::string&)> onToast;
+        // Update status for the overlay badge (the controller owns the
+        // updater). False/empty when no verified update is waiting.
+        std::function<bool()> updateReady;
+        std::function<std::string()> updateVersion;
+        std::function<void()> onInstallUpdate;
+        std::function<void()> onCheckUpdate;
     };
 
     GhostFrameUi(HINSTANCE hInstance, ghostframe::Runtime& runtime, Callbacks callbacks);

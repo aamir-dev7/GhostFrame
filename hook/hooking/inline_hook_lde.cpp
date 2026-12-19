@@ -270,6 +270,12 @@ int GetInstructionLength(const uint8_t* code, bool is64bit) {
         } else if (is64bit && (b >= 0x40 && b <= 0x4F)) {
             hasREX_W = (b & 0x08) != 0;
             p++;  // REX prefix
+        } else if (is64bit && b == 0x62) {
+            // EVEX (AVX-512) is not decoded by this table-driven LDE. Refusing
+            // (length 0) makes the hook installer fail safely instead of
+            // relocating a wrong instruction length into its trampoline.
+            // On x86 0x62 is BOUND, a real instruction, so this is x64-only.
+            return 0;
         } else {
             break;
         }
@@ -416,19 +422,28 @@ int GetRipRelativeDispOffset(const uint8_t* code, int instrLen, bool is64bit) {
     [[maybe_unused]] const uint8_t* opcodeStart = p;
     uint8_t opcode = *p++;
     bool isTwoByte = false;
+    bool hasModRM = false;
 
-    if (opcode == 0x0F) {
+    if (is64bit && (opcode == 0xC4 || opcode == 0xC5)) {
+        // VEX prefix: 1 or 2 payload bytes, then the real opcode. VEX-encoded
+        // instructions carry a ModR/M byte, so a RIP-relative operand needs
+        // the same displacement fixup as a legacy instruction.
+        p += (opcode == 0xC4) ? 2 : 1;
+        opcode = *p++;
+        hasModRM = true;
+    } else if (opcode == 0x0F) {
         opcode = *p++;
         isTwoByte = true;
 
-        // 3-byte escape: 0F 38 or 0F 3A
+        // 3-byte escape: 0F 38 or 0F 3A always has a ModR/M byte.
         if (opcode == 0x38 || opcode == 0x3A) {
             p++;  // skip third opcode byte
+            hasModRM = true;
         }
     }
 
     // Check for CALL/JMP rel32 (PC-relative on BOTH 32-bit and 64-bit)
-    if (!isTwoByte && (opcode == 0xE8 || opcode == 0xE9)) {
+    if (!isTwoByte && !hasModRM && (opcode == 0xE8 || opcode == 0xE9)) {
         // The 32-bit displacement starts right after the opcode
         int result = (int)(p - code);
         HookLog("GetRipRelativeDispOffset: Found %s rel32 at offset %d", opcode == 0xE8 ? "CALL" : "JMP", result);
@@ -451,7 +466,9 @@ int GetRipRelativeDispOffset(const uint8_t* code, int instrLen, bool is64bit) {
 
     // Check for ModR/M with RIP-relative addressing
     uint8_t tableFlags;
-    if (isTwoByte) {
+    if (hasModRM) {
+        tableFlags = OP_MODRM;
+    } else if (isTwoByte) {
         tableFlags = g_twoByteOpcodes[opcode];
     } else {
         tableFlags = g_oneByteOpcodes[opcode];

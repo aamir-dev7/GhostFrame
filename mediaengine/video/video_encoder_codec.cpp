@@ -1,5 +1,7 @@
 #include "video_encoder_internal.h"
 #include "mediaengine/engine/av_log_open_capture.h"
+#include "common/capture/encoder_capacity_cache.h"
+#include "common/capture/encoder_capacity_policy.h"
 
 namespace {
 bool IsAutoBitrateToken(const std::string& bitrate) {
@@ -275,7 +277,7 @@ bool VideoEncoder::ConfigureAndOpenCodec() {
 
     const int targetW = (savedConfig.scaling.enabled && savedConfig.scaling.outputWidth > 0) ? savedConfig.scaling.outputWidth : width;
     const int targetH = (savedConfig.scaling.enabled && savedConfig.scaling.outputHeight > 0) ? savedConfig.scaling.outputHeight : height;
-    const ce::video::EncoderOptionPlan optionPlan = ce::video::BuildEncoderOptionPlan(savedConfig, use10bit, chroma, outputIsHDR, targetW, targetH);
+    ce::video::EncoderOptionPlan optionPlan = ce::video::BuildEncoderOptionPlan(savedConfig, use10bit, chroma, outputIsHDR, targetW, targetH);
     for (const auto& warning : optionPlan.warnings) {
         DLL_Log("[VideoEncoder] %s", warning.c_str());
     }
@@ -284,6 +286,45 @@ bool VideoEncoder::ConfigureAndOpenCodec() {
             DLL_Log("[VideoEncoder] %s", error.c_str());
         }
         return false;
+    }
+    // Capacity guard: if previous recordings measured this encoder/geometry/
+    // preset combination running past its frame budget, open with a faster
+    // preset instead of producing a duplicate-frame recording. Purely a
+    // pre-live change: the user's config.ini is never rewritten.
+    // Capture the resolved preset unconditionally: even a cold cache needs
+    // this recording's measurement attached to the preset that ran.
+    for (const auto& option : optionPlan.generatedOptions) {
+        if (option.key == "preset") {
+            lastOpenedPreset = option.value;
+            break;
+        }
+    }
+    {
+        std::vector<ce::capture::EncoderCapacityEntry> capacityCache;
+        const bool capacityLoaded = ce::capture::LoadCapacityCache(capacityCache);
+        DLL_Log(
+            "[VideoEncoder] CAPACITY GUARD: inputs encoder='%s' %dx%d fps=%d preset='%s' loaded=%d entries=%zu",
+            savedConfig.encoder.c_str(), targetW, targetH, savedConfig.fps, lastOpenedPreset.c_str(),
+            capacityLoaded ? 1 : 0, capacityCache.size());
+        if (capacityLoaded && !capacityCache.empty()) {
+            const ce::capture::CapacityGuardDecision guard = ce::capture::SelectCapacityGuard(
+                savedConfig.encoder, static_cast<uint32_t>(targetW), static_cast<uint32_t>(targetH),
+                lastOpenedPreset, static_cast<uint32_t>(savedConfig.fps), capacityCache);
+            if (guard.applyPresetOverride) {
+                for (auto& option : optionPlan.generatedOptions) {
+                    if (option.key == "preset") {
+                        DLL_Log(
+                            "[VideoEncoder] CAPACITY GUARD: preset %s ran over its %ums frame budget in an "
+                            "earlier recording at %dx%d; opening with %s instead (config.ini is unchanged)",
+                            option.value.c_str(), static_cast<int>(ce::capture::EncodeBudgetMs(savedConfig.fps)),
+                            targetW, targetH, guard.preset.c_str());
+                        option.value = guard.preset;
+                        lastOpenedPreset = guard.preset;
+                        break;
+                    }
+                }
+            }
+        }
     }
     for (const auto& option : optionPlan.generatedOptions) {
         av_dict_set(&opts, option.key.c_str(), option.value.c_str(), 0);

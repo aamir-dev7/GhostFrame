@@ -663,7 +663,10 @@ void Engine::ExpireStalledRecordingStart() {
     // forever, so the UI showed "Starting" with no way out and every later click
     // was swallowed. Fail it loudly instead: stop the half-started helpers and
     // publish a failure the UI can surface.
-    static constexpr uint32_t kStartDeadlineMs = 5000;
+    // Must exceed the 10 s media-helper ensure plus first-frame capture init
+    // (WGC pool/shaders, encoder open, AV-sync probe). A 5 s deadline aborted
+    // otherwise-healthy first starts on slow disks/low-end PCs.
+    static constexpr uint32_t kStartDeadlineMs = 20000;
     uint64_t pendingMs = 0;
     if (!recording_->TakeStartTimeout(kStartDeadlineMs, pendingMs))
         return;

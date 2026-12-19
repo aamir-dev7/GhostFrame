@@ -1,4 +1,6 @@
 #include "video_encoder_internal.h"
+#include "common/capture/encoder_capacity_cache.h"
+#include "common/capture/encoder_capacity_policy.h"
 
 void VideoEncoder::CleanupResources() {
 
@@ -96,6 +98,9 @@ void VideoEncoder::CleanupResources() {
     lastLogFrameCount = 0;
     nextOutputTime_ms = -1;
     lastEncodeTimeUs = 0;
+    capacityEncodeUsTotal = 0;
+    capacityEncodeSamples = 0;
+    lastOpenedPreset.clear();
     lastFenceWaitUs = 0;
     lastFrameDeferred.store(false, std::memory_order_relaxed);
     encodedDurationUs.store(0, std::memory_order_relaxed);
@@ -150,6 +155,37 @@ void VideoEncoder::Stop() {
             static_cast<unsigned long long>(dynamicOverlayRepeatState.episodes),
             muxBackpressureCount.load(std::memory_order_relaxed),
             peakQueueBytes.load(std::memory_order_relaxed) / 1024u, peakQueuePackets.load(std::memory_order_relaxed));
+
+        // Feed the capacity guard: remember how long this encoder/geometry/
+        // preset actually took per frame so the next recording can open with a
+        // preset that fits its budget. Skipped when there is too little data
+        // to trust (short clips, screenshots-only sessions).
+        if (capacityEncodeSamples < ce::capture::kCapacityMinSamples || lastOpenedPreset.empty() ||
+            lockedGeometryWidth == 0 || lockedGeometryHeight == 0 || savedConfig.fps <= 0) {
+            DLL_Log(
+                "[VideoEncoder] Capacity guard: measurement skipped (samples=%u preset='%s' geometry=%ux%u fps=%d)",
+                capacityEncodeSamples, lastOpenedPreset.c_str(), lockedGeometryWidth, lockedGeometryHeight,
+                savedConfig.fps);
+        } else if (capacityEncodeSamples >= ce::capture::kCapacityMinSamples && !lastOpenedPreset.empty() &&
+            lockedGeometryWidth > 0 && lockedGeometryHeight > 0 && savedConfig.fps > 0) {
+            ce::capture::EncoderCapacityEntry entry;
+            entry.encoder = savedConfig.encoder;
+            entry.width = lockedGeometryWidth;
+            entry.height = lockedGeometryHeight;
+            entry.preset = lastOpenedPreset;
+            entry.fps = static_cast<uint32_t>(savedConfig.fps);
+            entry.samples = capacityEncodeSamples;
+            entry.encodeMsX100 = static_cast<uint32_t>(
+                (capacityEncodeUsTotal / capacityEncodeSamples + 5) / 10);  // us -> ms*100, rounded
+            std::vector<ce::capture::EncoderCapacityEntry> capacityCache;
+            ce::capture::LoadCapacityCache(capacityCache);
+            ce::capture::UpsertCapacityEntry(capacityCache, entry);
+            if (ce::capture::SaveCapacityCache(capacityCache))
+                DLL_Log(
+                    "[VideoEncoder] Capacity guard: %s %ux%u preset=%s fps=%d mean encode %.2fms over %u frames",
+                    entry.encoder.c_str(), entry.width, entry.height, entry.preset.c_str(), entry.fps,
+                    static_cast<double>(entry.encodeMsX100) / 100.0, entry.samples);
+        }
 
         if (packetStats.totalPackets > 0) {
             int total = packetStats.totalPackets;

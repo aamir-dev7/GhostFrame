@@ -66,6 +66,7 @@ std::string MediaProcessSession::refreshActiveConfig(bool forceReload, HWND targ
     }
     ApplyAutoDetectedRenderLatencyToConfig(resolvedConfig);
     ApplyOriginalFpsFromCaptureDisplay(resolvedConfig);
+    ApplyEncoderCapacityFpsGuard(resolvedConfig);
 
     const bool mediaConfigChanged = !MediaEngineConfigEquals(config, resolvedConfig);
     if (config.activeProfile != resolvedConfig.activeProfile) {

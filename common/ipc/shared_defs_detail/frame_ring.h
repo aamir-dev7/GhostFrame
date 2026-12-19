@@ -139,16 +139,23 @@ struct ShmemBuffer {
     }
 
     uint8_t* GetData(int slot) {
-        if (slot < 0 || slot >= SLOT_COUNT)
+        if (slot < 0 || slot >= SLOT_COUNT || slot_size == 0)
             return nullptr;
-        size_t headerSize = (sizeof(ShmemBuffer) + 15) & ~15;
-        uint8_t* base = reinterpret_cast<uint8_t*>(this) + headerSize;
-        return base + (slot * slot_size);
+        constexpr size_t headerSize = (sizeof(ShmemBuffer) + 15) & ~size_t{15};
+        // slot_size and the max geometry are shared state: cap the stride so
+        // corrupt values cannot make this pointer arithmetic leave the region.
+        const uint64_t maxSlotSize = static_cast<uint64_t>(max_width) * static_cast<uint64_t>(max_height) * 4u;
+        if (maxSlotSize != 0 && slot_size > maxSlotSize)
+            return nullptr;
+        const uint64_t offset = static_cast<uint64_t>(static_cast<uint32_t>(slot)) * static_cast<uint64_t>(slot_size);
+        if (offset > SIZE_MAX - headerSize)
+            return nullptr;
+        return reinterpret_cast<uint8_t*>(this) + headerSize + static_cast<size_t>(offset);
     }
 
     static constexpr size_t CalculateSize(uint32_t width, uint32_t height) {
-        size_t headerSize = (sizeof(ShmemBuffer) + 15) & ~15;
-        return headerSize + (SLOT_COUNT * width * height * 4);
+        constexpr size_t headerSize = (sizeof(ShmemBuffer) + 15) & ~size_t{15};
+        return headerSize + static_cast<size_t>(SLOT_COUNT) * static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
     }
 };
 

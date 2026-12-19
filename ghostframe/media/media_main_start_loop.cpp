@@ -268,9 +268,14 @@ void MediaProcessSession::Loop() {
                             SetInjectVideoCaptureRequestedState(false, "game mode target switched from inject");
                             StopInjectCapturePipeline();
                             refreshActiveConfig(false, resolvedHwnd, resolvedPid, resolvedExe);
-                            if (ApplyOriginalFpsFromCaptureDisplay(config) &&
-                                ce::mediaengine_api::MediaEngine_ReloadConfig && MediaState().engine) {
-                                ce::mediaengine_api::MediaEngine_ReloadConfig(MediaState().engine, &config);
+                            {
+                                const int fpsBeforeGuard = config.video.fps;
+                                const bool fpsResolved = ApplyOriginalFpsFromCaptureDisplay(config);
+                                ApplyEncoderCapacityFpsGuard(config);
+                                if ((fpsResolved || config.video.fps != fpsBeforeGuard) &&
+                                    ce::mediaengine_api::MediaEngine_ReloadConfig && MediaState().engine) {
+                                    ce::mediaengine_api::MediaEngine_ReloadConfig(MediaState().engine, &config);
+                                }
                             }
                             if (!StartWgcRecordingCapture(config)) {
                                 LogError("[Media] Failed to start WGC capture after live game target switch");

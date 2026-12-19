@@ -92,8 +92,16 @@ MediaEngine::TrackAudioFormat MediaEngine::ProbeSourceTrackFormat(const AudioCon
         }
         if (probedOk && probed.channels > 0) {
             format.channels = std::clamp(probed.channels, 1, 8);
-            format.channelMask =
-                probed.channelMask != 0 ? probed.channelMask : DefaultChannelMaskForChannels(format.channels);
+            // Keep the device mask only when it describes exactly the clamped
+            // channel count. A 12-channel HDMI receiver clamped to 8 (or a mono
+            // Bluetooth endpoint advertising a stereo mask) would otherwise give
+            // swr a wider input layout than the buffers sized from `channels`.
+            int maskChannels = 0;
+            for (uint32_t bits = probed.channelMask; bits != 0; bits &= bits - 1)
+                ++maskChannels;
+            format.channelMask = (probed.channelMask != 0 && maskChannels == format.channels)
+                                     ? probed.channelMask
+                                     : DefaultChannelMaskForChannels(format.channels);
             format.sampleRate = 48000;
         }
         format.priority = AudioSourceLayoutPriority(audioConfig.sourceType);
