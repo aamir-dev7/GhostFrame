@@ -557,6 +557,9 @@ bool StartRecording(AppConfig& config) {
         ResetRuntimeDiagnostics(MediaState().pSharedMem);
         MediaState().pSharedMem->encoderQueueDepth.store(0, std::memory_order_relaxed);
         MediaState().pSharedMem->throttleCapture.store(false, std::memory_order_release);
+        // A new recording never inherits the previous session's pause: leaving
+        // the flag set starts it paused and the drawer shows "Resume".
+        MediaState().pSharedMem->runtimeState.recordingPaused.store(0, std::memory_order_release);
     }
 
     EnsureInjectCaptureEvents();
@@ -659,6 +662,9 @@ bool StartRecording(AppConfig& config) {
 void StopRecording() {
     if (MediaState().pSharedMem) {
         MediaState().pSharedMem->runtimeState.SetRecordingStartIntent(RecordingStartIntent::Idle);
+        // Clear the pause latch for both the UI and the next recording. Done
+        // before the early return so a stop after a failed start also clears it.
+        MediaState().pSharedMem->runtimeState.recordingPaused.store(0, std::memory_order_release);
     }
     if (!MediaState().recording)
         return;

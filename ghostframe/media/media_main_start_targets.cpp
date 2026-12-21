@@ -198,6 +198,16 @@ bool MediaProcessSession::primeWgcWindowTarget(HWND targetWindow, bool logPrimed
         return false;
     }
 
+    // A minimized window renders nothing: WGC would deliver no frames and the
+    // start would sit in "Starting" until the watchdog aborts it. Restore it
+    // for every caller (desktop window-only and game mode alike).
+    if (IsIconic(targetWindow)) {
+        LogInfo("[Media] WGC target window 0x%p is minimized; restoring it for capture", targetWindow);
+        ShowWindow(targetWindow, SW_RESTORE);
+        for (int i = 0; i < 25 && IsWindow(targetWindow) && IsIconic(targetWindow); ++i)
+            Sleep(20);
+    }
+
     {
         const auto existingCapture = MediaState().wgcCap.Read();
         if (currentCapturedWindow == targetWindow && existingCapture && !currentTargetPrefersInject) {

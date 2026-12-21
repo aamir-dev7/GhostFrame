@@ -6,6 +6,7 @@
 void MediaProcessSession::Loop() {
     HANDLE saveReplayEvent = CreateEventW(nullptr, FALSE, FALSE, L"Local\\GhostFrame_SaveReplay");
     HANDLE togglePauseEvent = CreateEventW(nullptr, FALSE, FALSE, L"Local\\GhostFrame_TogglePause");
+    int64_t audioOnlyPauseStartQpc = 0;
     while (MediaState().running) {
         if (togglePauseEvent && MediaState().recording && MediaState().pSharedMem &&
             WaitForSingleObject(togglePauseEvent, 0) == WAIT_OBJECT_0) {
@@ -13,6 +14,27 @@ void MediaProcessSession::Loop() {
                 const uint32_t next =
                     publication->runtimeState.recordingPaused.load(std::memory_order_acquire) ? 0u : 1u;
                 publication->runtimeState.recordingPaused.store(next, std::memory_order_release);
+                // The video encoder loop consumes this flag itself. Audio-only has
+                // no encoder loop, so pause the audio engine here and shift the
+                // timeline on resume by the measured pause duration.
+                if (MediaState().audioOnly && MediaState().engine && ce::mediaengine_api::MediaEngine_SetPaused) {
+                    LARGE_INTEGER now;
+                    QueryPerformanceCounter(&now);
+                    if (next) {
+                        audioOnlyPauseStartQpc = now.QuadPart;
+                        ce::mediaengine_api::MediaEngine_SetPaused(MediaState().engine, true, 0);
+                    } else {
+                        LARGE_INTEGER freq;
+                        QueryPerformanceFrequency(&freq);
+                        const int64_t pausedTicks =
+                            audioOnlyPauseStartQpc > 0 ? now.QuadPart - audioOnlyPauseStartQpc : 0;
+                        const int64_t pausedUs = (freq.QuadPart > 0 && pausedTicks > 0)
+                                                     ? (pausedTicks * 1000000LL / freq.QuadPart)
+                                                     : 0;
+                        audioOnlyPauseStartQpc = 0;
+                        ce::mediaengine_api::MediaEngine_SetPaused(MediaState().engine, false, pausedUs);
+                    }
+                }
                 LogInfo("[Media] TogglePause -> %s", next ? "PAUSED" : "RESUMED");
             }
         }

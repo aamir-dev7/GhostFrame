@@ -1,6 +1,12 @@
 #include "mediaengine_internal.h"
 
 bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
+
+        // A recording stopped while paused must still drain its final audio,
+        // and must not latch the engine as paused for the next session. Zero
+        // paused duration: the timeline is not shifted, the file simply ends
+        // at the pause point.
+        SetPaused(false, 0);
         lastOutputPath.clear();
 
         if (audioOnly) {

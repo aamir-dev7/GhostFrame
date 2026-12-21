@@ -1845,7 +1845,12 @@ std::string GhostFrameUi::BuildStateJson(const char* optionalToast) {
                 break;
         }
     }
-    const bool isPaused = live.paused || (readinessOk && readiness.state == CE_READINESS_PAUSED);
+    const bool readinessLive = readinessOk &&
+                               (readiness.state == CE_READINESS_RECORDING || readiness.state == CE_READINESS_PAUSED);
+    // A stale pause flag must never outlive the recording: the drawer keys the
+    // Pause/Resume tile off this and would otherwise show "Resume" with
+    // nothing recording.
+    const bool isPaused = readinessLive && (live.paused || (readinessOk && readiness.state == CE_READINESS_PAUSED));
 
     RefreshScanCaches();
     const std::vector<ce_game_info_t>& games = gamesCache_;
