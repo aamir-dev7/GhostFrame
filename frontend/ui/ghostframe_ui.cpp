@@ -15,6 +15,7 @@
 #include <string_view>
 #include <vector>
 
+#include "common/capture/encoder_capacity_cache.h"
 #include "common/ipc/shared_defs.h"
 #include "frontend/tray/tray_resources.h"
 #include "frontend/ui/ui_assets.h"
@@ -1409,6 +1410,29 @@ void GhostFrameUi::HandleWebCommand(const std::string& jsonUtf8) {
     if (cmd == "check_update") {
         if (callbacks_.onCheckUpdate)
             callbacks_.onCheckUpdate();
+        return;
+    }
+    if (cmd == "test_pc") {
+        ce_readiness_info_t info{};
+        info.struct_size = sizeof(info);
+        const bool ready = runtime_.readiness(info).ok();
+        const std::string encoder = ready && info.encoder_name[0] ? std::string(info.encoder_name) : std::string();
+        if (encoder.empty()) {
+            SyncFromRuntime("Test my PC: no encoder selected yet - start a recording once, then retry");
+            return;
+        }
+        std::vector<ce::capture::EncoderCapacityEntry> entries;
+        (void)ce::capture::LoadCapacityCache(entries);
+        const ce::capture::CapacityEstimate estimate = ce::capture::EstimateCapacity(entries, encoder);
+        if (!estimate.hasData) {
+            SyncFromRuntime("Test my PC: encoder selected, no measurement yet - record a clip, then retry");
+            return;
+        }
+        char text[256];
+        snprintf(text, sizeof(text), "Test my PC: %s %ux%u@%ufps measured %.2f ms/frame -> ~%.0f fps capacity",
+                 encoder.c_str(), estimate.entry->width, estimate.entry->height, estimate.entry->fps,
+                 estimate.meanEncodeMs, estimate.sustainableFps);
+        SyncFromRuntime(text);
         return;
     }
     if (cmd == "toggle_record") {

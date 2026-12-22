@@ -204,6 +204,41 @@ struct CapacityGuardDecision {
     const char* reason = "ok";
 };
 
+// One-machine summary used by the "Test my PC" action: what the last
+// recordings measured for the resolved encoder. `entry` points into the
+// caller's vector and stays valid only while it does.
+struct CapacityEstimate {
+    bool hasData = false;
+    const EncoderCapacityEntry* entry = nullptr;
+    double meanEncodeMs = 0.0;
+    double sustainableFps = 0.0;
+    bool fitsConfiguredFps = true;
+};
+
+inline CapacityEstimate EstimateCapacity(const std::vector<EncoderCapacityEntry>& entries,
+                                         std::string_view encoder, uint32_t fps = 0) {
+    CapacityEstimate estimate;
+    for (const EncoderCapacityEntry& entry : entries) {
+        if (entry.encoder != encoder || (fps != 0 && entry.fps != fps))
+            continue;
+        const uint64_t area = static_cast<uint64_t>(entry.width) * entry.height;
+        const uint64_t bestArea =
+            estimate.hasData ? static_cast<uint64_t>(estimate.entry->width) * estimate.entry->height : 0;
+        if (!estimate.hasData || area > bestArea ||
+            (area == bestArea && entry.samples > estimate.entry->samples)) {
+            estimate.hasData = true;
+            estimate.entry = &entry;
+        }
+    }
+    if (estimate.hasData) {
+        estimate.meanEncodeMs = estimate.entry->encodeMsX100 / 100.0;
+        estimate.sustainableFps = estimate.meanEncodeMs > 0.0 ? 1000.0 / estimate.meanEncodeMs : 0.0;
+        estimate.fitsConfiguredFps =
+            fps == 0 || !EncodeOverrunsBudget(estimate.entry->encodeMsX100, static_cast<double>(fps));
+    }
+    return estimate;
+}
+
 // Chooses the preset the encoder should open with, given what previous
 // recordings measured. `configuredPreset` is what the user's settings resolved
 // to this time; the cache may move it down the ladder but never up.

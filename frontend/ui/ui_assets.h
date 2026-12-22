@@ -775,6 +775,11 @@ inline std::wstring GetSideOverlayHtml() {
             </div>
           </div>
         </div>
+
+        <div class="s-row">
+          <div class="s-left"><img src="{{SETTINGS}}" /><span>Test my PC</span></div>
+          <button class="mini-btn" onclick="send({cmd:'test_pc'})">Run test</button>
+        </div>
       </div>
       <div class="hint-note">Beginners: the defaults already give max quality. These settings are for fine-tuning.</div>
     </div>
