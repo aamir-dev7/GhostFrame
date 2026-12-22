@@ -381,3 +381,10 @@ if(DEFINED ENV{VCToolsRedistDir})
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_crt}" "$<TARGET_FILE_DIR:GhostFrame>")
     endforeach()
 endif()
+
+# -----------------------------------------------------------------------------
+# 9. Policy tests (pure headers: no GPU, runtime or services needed)
+# -----------------------------------------------------------------------------
+enable_testing()
+add_executable(ghostframe_policy_tests tests/policy_tests.cpp)
+add_test(NAME ghostframe_policy_tests COMMAND ghostframe_policy_tests)

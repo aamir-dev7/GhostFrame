@@ -95,6 +95,10 @@ jobs:
           $env:PATH = "C:\Program Files\LLVM\bin;" + $env:PATH
           python build.py
 
+      - name: Run policy tests
+        shell: pwsh
+        run: ctest --test-dir build --output-on-failure
+
       - name: Package and verify payload
         shell: pwsh
         run: |
