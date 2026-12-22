@@ -46,6 +46,7 @@
 #include "mediaengine/mux/replay_buffer.h"
 #include "mediaengine/mux/resilient_output_sink.h"
 #include "video_format_policy.h"
+#include "webcam_renderer.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -56,6 +57,7 @@ extern "C" {
 }
 
 class CursorRenderer;
+class WebcamCapture;
 class MediaEngineInstance;
 struct FrameStats;
 struct ResolvedVideoFormat;
@@ -93,6 +95,8 @@ public:
     bool WasLastOutputDegraded() const;
 
     void SetAdapterLUID(int32_t low, int32_t high);
+    // Camera overlay source (owned by MediaEngine) and its placement.
+    void SetWebcam(WebcamCapture* capture, int sizePercent, int corner, bool mirror);
 
     bool PrewarmStartupAutoEncoder();
     void PublishEncoderSelectionState(bool clearedOnFailure = false);
@@ -301,6 +305,11 @@ private:
     uint64_t gpuPriorityPressureSinceMs = 0;
     uint64_t gpuPriorityHealthySinceMs = 0;
     std::unique_ptr<CursorRenderer> cursorRenderer;
+    WebcamCapture* webcam = nullptr;
+    int webcamSizePercent = 25;
+    int webcamCorner = 0;
+    bool webcamMirror = true;
+    WebcamRenderer webcamRenderer;
     std::string outputFilename;
     ce::capture_output::ReservedCaptureOutput outputReservation;
     ce::mux::ResilientOutputSink outputSink;

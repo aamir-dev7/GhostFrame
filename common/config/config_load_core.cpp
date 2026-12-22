@@ -52,6 +52,16 @@ void LoadCoreSettings(ConfigReader& reader, AppConfig& config, const std::string
     config.webcamEnabled = reader.GetBool("Camera", "enabled", false);
     config.webcamDevice = Trim(reader.GetStr("Camera", "device", ""));
     {
+        const int size = reader.GetInt("Camera", "size_percent", 25);
+        config.webcamSizePercent = size < 5 ? 5 : (size > 100 ? 100 : size);
+        const std::string position = Lowercase(Trim(reader.GetStr("Camera", "position", "bottom-right")));
+        config.webcamCorner = position == "bottom-left" ? 1
+                              : position == "top-right" ? 2
+                              : position == "top-left"  ? 3
+                                                        : 0;
+        config.webcamMirror = reader.GetBool("Camera", "mirror", true);
+    }
+    {
         const std::string monitorValue = reader.GetStr("Capture", "monitor", "auto");
         ce::monitor_selection::Selector monitorSelector;
         if (!ce::monitor_selection::TryParseSelector(monitorValue, monitorSelector)) {

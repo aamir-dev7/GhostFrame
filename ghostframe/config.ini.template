@@ -384,6 +384,20 @@ track=2
 ;track=21
 ;capture_latency_ms=0
 
+[Camera]
+; Webcam overlay drawn into the recording. Every camera Media Foundation
+; exposes works (USB, IR, Bluetooth, virtual); no driver install is needed.
+enabled=false
+; Empty uses the first available camera. A friendly-name substring (e.g.
+; "Logitech") selects a specific one.
+device=
+; Width of the camera as a percentage of the recorded frame (5-100).
+size_percent=25
+; bottom-right, bottom-left, top-right, or top-left.
+position=bottom-right
+; true mirrors the camera horizontally (usual for a facecam).
+mirror=true
+
 [Hotkeys]
 ; Combinations such as Ctrl+Shift+F10 are supported. Empty disables a hotkey,
 ; except start_stop, which falls back to F9 so recording always has a toggle.

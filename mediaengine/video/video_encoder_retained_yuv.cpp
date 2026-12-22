@@ -1,5 +1,6 @@
 #include "video_encoder_internal.h"
 #include "encoder_pool_frame.h"
+#include "webcam_capture.h"
 
 #include <cstdio>
 #include <cstring>
@@ -251,6 +252,41 @@ bool VideoEncoder::ConvertRetainedYuvFrame(ID3D11Texture2D* input, AVFrame* outp
         }
     }
     d3d11Context->OMSetRenderTargets(0, nullptr, nullptr);
+
+    if (webcam && d3d11Device && d3d11Context) {
+        // Hotplug recovery: a camera unplugged/driver-reset is reopened with a
+        // backoff instead of staying dead for the whole recording.
+        if (webcam->NeedsReopen()) {
+            static uint64_t s_lastWebcamReopenMs = 0;
+            const uint64_t nowMs = GetTickCount64();
+            if (nowMs - s_lastWebcamReopenMs >= 2000) {
+                s_lastWebcamReopenMs = nowMs;
+                DLL_Log("[Webcam] Reopening the camera after device loss");
+                webcam->Reopen();
+            }
+        }
+        webcam->WithLatestFrame(
+            [&](ID3D11Texture2D* cameraTexture, uint32_t cameraWidth, uint32_t cameraHeight, uint64_t) {
+                if (!cameraTexture || cameraWidth == 0 || cameraHeight == 0)
+                    return false;
+                const int margin = static_cast<int>(frameWidth / 64);
+                const RECT cameraRect =
+                    ComputeWebcamRect(static_cast<int>(frameWidth), static_cast<int>(frameHeight),
+                                      static_cast<int>(cameraWidth), static_cast<int>(cameraHeight),
+                                      webcamSizePercent, webcamCorner, margin);
+                if (cameraRect.right <= cameraRect.left || cameraRect.bottom <= cameraRect.top)
+                    return false;
+                if (!webcamRenderer.Init(d3d11Device, d3d11Context))
+                    return false;
+                if (!retainedYuv.camera.Prepare(d3d11Device, d3d11Context, cameraRect))
+                    return false;
+                if (!webcamRenderer.Composite(cameraTexture, cameraWidth, cameraHeight,
+                                              retainedYuv.camera.renderTarget, cameraRect, webcamMirror))
+                    return false;
+                cameraLayer = {retainedYuv.camera.view, cameraRect};
+                return true;
+            });
+    }
 
     bool patched = false;
     if (cameraLayer.view || cursorLayer.view) {

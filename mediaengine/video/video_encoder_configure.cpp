@@ -109,6 +109,13 @@ void VideoEncoder::SetAdapterLUID(int32_t low, int32_t high) {
     this->luidHigh = high;
 }
 
+void VideoEncoder::SetWebcam(WebcamCapture* capture, int sizePercent, int corner, bool mirror) {
+    webcam = capture;
+    webcamSizePercent = sizePercent < 5 ? 5 : (sizePercent > 100 ? 100 : sizePercent);
+    webcamCorner = corner;
+    webcamMirror = mirror;
+}
+
 bool VideoEncoder::AdoptTextureDevice(ID3D11Texture2D* texture) {
     if (!texture) {
         return false;

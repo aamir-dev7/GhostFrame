@@ -314,6 +314,9 @@ struct AppConfig {
     // Webcam overlay ([Camera]).
     bool webcamEnabled = false;
     std::string webcamDevice;
+    int webcamSizePercent = 25;
+    int webcamCorner = 0;  // 0 bottom-right, 1 bottom-left, 2 top-right, 3 top-left
+    bool webcamMirror = true;
     std::string captureMonitor = "auto";
     bool blackWhenNoFullscreenFocus = false;
     bool autoFullscreenPrefersDxgiDup = true;

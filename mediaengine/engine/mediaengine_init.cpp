@@ -39,6 +39,8 @@ void MediaEngine::SyncAudioToFirstVideoFrame(int64_t startQpcMs,  int64_t startQ
 }
 
 void MediaEngine::StartWebcamFromConfig() {
+    if (videoEnc)
+        videoEnc->SetWebcam(nullptr, 0, 0, false);
     if (webcam) {
         webcam->Stop();
         webcam.reset();
@@ -52,6 +54,8 @@ void MediaEngine::StartWebcamFromConfig() {
     ID3D11Device* device = instance.GetSharedDevice();
     if (webcam->Start(device, config.webcamDevice)) {
         DLL_Log("[Webcam] Capture ready from '%s'", webcam->DeviceName().c_str());
+        if (videoEnc)
+            videoEnc->SetWebcam(webcam.get(), config.webcamSizePercent, config.webcamCorner, config.webcamMirror);
     } else {
         DLL_Log("[Webcam] Could not start camera capture: %s", webcam->LastError().c_str());
     }

@@ -295,6 +295,7 @@ bool OpenReader(const std::shared_ptr<WebcamCapture::State>& state, const std::s
         state->reader->AddRef();
         state->deviceManager = manager.Get();
         state->deviceManager->AddRef();
+        state->needsReopen.store(false, std::memory_order_release);
         state->active.store(true, std::memory_order_release);
     }
     const HRESULT readResult = reader->ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, nullptr, nullptr, nullptr, nullptr);
@@ -310,12 +311,23 @@ bool OpenReader(const std::shared_ptr<WebcamCapture::State>& state, const std::s
 WebcamCapture::WebcamCapture() = default;
 WebcamCapture::~WebcamCapture() {
     Stop();
+    if (reopenDevice_) {
+        reopenDevice_->Release();
+        reopenDevice_ = nullptr;
+    }
 }
 
 bool WebcamCapture::Start(ID3D11Device* device, const std::string& preferredDevice) {
     Stop();
     if (!device)
         return false;
+    preferredDevice_ = preferredDevice;
+    if (reopenDevice_ != device) {
+        if (reopenDevice_)
+            reopenDevice_->Release();
+        reopenDevice_ = device;
+        reopenDevice_->AddRef();
+    }
     static std::once_flag mfOnce;
     std::call_once(mfOnce, []() { (void)MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET); });
 
@@ -377,6 +389,15 @@ void WebcamCapture::Stop() {
     // which itself takes the frame lock.
     reader.Reset();
     manager.Reset();
+}
+
+bool WebcamCapture::Reopen() {
+    if (!reopenDevice_)
+        return false;
+    Microsoft::WRL::ComPtr<ID3D11Device> device = reopenDevice_;
+    const std::string preferred = preferredDevice_;
+    Stop();
+    return Start(device.Get(), preferred);
 }
 
 bool WebcamCapture::Active() const {

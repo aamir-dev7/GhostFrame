@@ -26,6 +26,9 @@ public:
     WebcamCapture& operator=(const WebcamCapture&) = delete;
 
     bool Start(ID3D11Device* device, const std::string& preferredDevice);
+    // Stops and restarts with the device/name of the last Start(), for hotplug
+    // recovery after NeedsReopen().
+    bool Reopen();
     void Stop();
 
     bool Active() const;
@@ -45,4 +48,7 @@ public:
 
 private:
     std::shared_ptr<State> state_;
+    // Kept across Stop() so Reopen() can restart the same device/selection.
+    ID3D11Device* reopenDevice_ = nullptr;
+    std::string preferredDevice_;
 };
