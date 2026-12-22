@@ -239,7 +239,7 @@ bool MediaEngine::MixSourceIntoTrack(AudioPullState& s, int , size_t srcIdx) {
                 }
 
                 for (size_t i = 0; i < totalFloats; i++) {
-                    mixBuffer[i] += srcData[i];
+                    mixBuffer[i] += srcData[i] * src.gain;
                 }
     return true;
 }

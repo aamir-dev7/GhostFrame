@@ -1954,6 +1954,16 @@ std::string GhostFrameUi::BuildStateJson(const char* optionalToast) {
     j += ",\"bitrateAuto\":" + std::string(bitrateAuto ? "true" : "false");
     j += ",\"bitrateMbps\":" + std::to_string(brMbps);
     j += ",\"smartBitrateMbps\":" + std::to_string(live.smartBitrateMbps);
+    const auto readVolumePercent = [&](const char* section) {
+        int value = 100;
+        try {
+            value = std::stoi(ReadSettingOr(runtime_, section, "volume", "100"));
+        } catch (...) {
+        }
+        return std::clamp(value, 0, 200);
+    };
+    j += ",\"sysVol\":" + std::to_string(readVolumePercent("SystemAudio"));
+    j += ",\"micVol\":" + std::to_string(readVolumePercent("Microphone"));
     j += ",\"qualityPreset\":\"" + EscapeJson(qPreset) + "\"";
     j += ",\"encoder\":\"" + EscapeJson(encoder) + "\"";
     j += ",\"audioCodec\":\"" + EscapeJson(audioCodec) + "\"";

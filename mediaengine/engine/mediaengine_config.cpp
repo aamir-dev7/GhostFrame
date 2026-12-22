@@ -233,6 +233,9 @@ void MediaEngine::ReloadConfig(const AppConfig* newConfig) {
 
                     AudioSource source;
                     source.config = resolvedAudioConfig;
+                    source.gain = resolvedAudioConfig.muted
+                                      ? 0.0f
+                                      : static_cast<float>(resolvedAudioConfig.volume) / 100.0f;
                     source.track = track;
                     source.configuredSourceIndex = i;
                     source.sourceType = audioConfig.sourceType;
@@ -263,6 +266,9 @@ void MediaEngine::ReloadConfig(const AppConfig* newConfig) {
                 if (it != trackToEncoder.end()) {
                     AudioSource source;
                     source.config = resolvedAudioConfig;
+                    source.gain = resolvedAudioConfig.muted
+                                      ? 0.0f
+                                      : static_cast<float>(resolvedAudioConfig.volume) / 100.0f;
                     source.track = track;
                     source.configuredSourceIndex = i;
                     source.sourceType = audioConfig.sourceType;

@@ -117,6 +117,9 @@ public:
         std::unique_ptr<AudioResampler> resampler;
         int mixChannels = 2;
         uint32_t mixChannelMask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
+        // Linear gain from the source config (100 = unity). The mix multiplies
+        // every sample by it before the track limiter.
+        float gain = 1.0f;
 
         std::unique_ptr<AudioResampler> syncResampler;
         std::deque<float> postResampleBuffer;

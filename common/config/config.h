@@ -30,6 +30,9 @@ struct AudioConfig {
     std::string sampleRate;
     std::string bitDepth;
     bool downmix = false;
+    // Software gain applied before the track limiter: 100 = unity, 0 = silent.
+    int volume = 100;
+    bool muted = false;
     int outputChannels = 0;
     uint32_t outputChannelMask = 0;
     float captureLatencyMs = 0.0f;

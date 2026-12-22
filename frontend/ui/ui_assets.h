@@ -399,6 +399,11 @@ inline std::wstring GetSideOverlayHtml() {
   .a-card:hover { border-color: rgba(255, 255, 255, 0.14); }
   .a-left { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 11.5px; font-weight: 600; color: var(--text-2); }
   .a-left img { width: 15px; height: 15px; object-fit: contain; opacity: 0.88; }
+  .a-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .a-vol { display: flex; align-items: center; gap: 7px; padding: 0 2px; }
+  .a-vol span { font-size: 10px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+  .a-vol input[type=range] { flex: 1; min-width: 0; height: 3px; accent-color: var(--accent); cursor: pointer; }
+  .a-vol-val { min-width: 32px; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-2); }
   .pill-sw {
     display: inline-flex; align-items: center; gap: 6px;
     padding: 3px 4px 3px 8px; cursor: pointer;
@@ -801,13 +806,27 @@ inline std::wstring GetSideOverlayHtml() {
     <div class="view hidden-right" id="viewSettings">
       <div class="sec-hd"><img src="{{WAVE}}" /><span>Audio (Lossless FLAC)</span></div>
       <div class="audio-grid">
-        <div class="a-card">
-          <div class="a-left"><img src="{{AUDIO}}" /><span>System Audio</span></div>
-          <button class="pill-sw on" id="ovSys" onclick="toggleAudio('SystemAudio',this)"><span id="ovSysTxt">ON</span><span class="sw-dot"></span></button>
+        <div class="a-col">
+          <div class="a-card">
+            <div class="a-left"><img src="{{AUDIO}}" /><span>System Audio</span></div>
+            <button class="pill-sw on" id="ovSys" onclick="toggleAudio('SystemAudio',this)"><span id="ovSysTxt">ON</span><span class="sw-dot"></span></button>
+          </div>
+          <div class="a-vol">
+            <span>Vol</span>
+            <input type="range" min="0" max="200" step="5" id="ovSysVol" oninput="onAudioVolumeInput('SystemAudio',this.value)" onchange="commitAudioVolume('SystemAudio',this.value)" />
+            <span class="a-vol-val" id="ovSysVolVal">100%</span>
+          </div>
         </div>
-        <div class="a-card">
-          <div class="a-left"><img src="{{MIC}}" /><span>Microphone</span></div>
-          <button class="pill-sw" id="ovMic" onclick="toggleAudio('Microphone',this)"><span id="ovMicTxt">OFF</span><span class="sw-dot"></span></button>
+        <div class="a-col">
+          <div class="a-card">
+            <div class="a-left"><img src="{{MIC}}" /><span>Microphone</span></div>
+            <button class="pill-sw" id="ovMic" onclick="toggleAudio('Microphone',this)"><span id="ovMicTxt">OFF</span><span class="sw-dot"></span></button>
+          </div>
+          <div class="a-vol">
+            <span>Vol</span>
+            <input type="range" min="0" max="200" step="5" id="ovMicVol" oninput="onAudioVolumeInput('Microphone',this.value)" onchange="commitAudioVolume('Microphone',this.value)" />
+            <span class="a-vol-val" id="ovMicVolVal">100%</span>
+          </div>
         </div>
       </div>
 
@@ -1035,6 +1054,14 @@ function commitManualBr(v) {
 function toggleAudio(sec, btn) {
   const next = !btn.classList.contains('on');
   send({ cmd: 'set_setting', section: sec, key: 'enabled', value: next ? 'true' : 'false' });
+}
+function onAudioVolumeInput(sec, value) {
+  const label = document.getElementById(sec === 'SystemAudio' ? 'ovSysVolVal' : 'ovMicVolVal');
+  if (label) label.textContent = value + '%';
+}
+function commitAudioVolume(sec, value) {
+  const v = Math.max(0, Math.min(200, parseInt(value, 10) || 0));
+  send({ cmd: 'set_setting', section: sec, key: 'volume', value: String(v) });
 }
 
 // 1-Second Hold on Screenshot -> Region Snip; quick click -> Full Screenshot
@@ -1502,6 +1529,14 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
   document.getElementById('ovHotkeyPill').textContent = (s.hkSideOverlay || 'ALT+Z').replace(/\+/g, ' + ');
   document.getElementById('ovUpdatePill').classList.toggle('show', !!s.updateReady);
   document.getElementById('ovUpdateVer').textContent = s.updateVersion || '';
+  const syncVolume = (sliderId, valueId, value) => {
+    const slider = document.getElementById(sliderId);
+    if (!slider || typeof value !== 'number') return;
+    slider.value = value;
+    document.getElementById(valueId).textContent = value + '%';
+  };
+  syncVolume('ovSysVol', 'ovSysVolVal', s.sysVol);
+  syncVolume('ovMicVol', 'ovMicVolVal', s.micVol);
   document.getElementById('ovFootKeys').textContent =
     (s.hkRecord || 'F9') + ' Rec · ' + (s.hkPauseResume || 'Ctrl+P') + ' Pause · ' + (s.hkScreenshot || 'Ctrl+0') + ' Shot';
 

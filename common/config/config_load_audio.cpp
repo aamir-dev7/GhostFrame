@@ -1,6 +1,16 @@
 #include "config_load_internal.h"
 
 void LoadAudio(ConfigReader& reader, AppConfig& config) {
+    // Per-source software gain. Device-agnostic: applied to the float mix, so
+    // it works identically for USB/BT/HDMI/5.1 endpoints.
+    auto ReadGain = [&reader](const char* section, const char* legacySection, AudioConfig& out) {
+        const int volume = legacySection
+                               ? reader.GetIntCompat(section, "volume", legacySection, "volume", 100)
+                               : reader.GetInt(section, "volume", 100);
+        out.volume = std::max(0, std::min(200, volume));
+        out.muted = legacySection ? reader.GetBoolCompat(section, "muted", legacySection, "muted", false)
+                                  : reader.GetBool(section, "muted", false);
+    };
     AudioConfig sysAudio;
     std::string systemAudioEnabledStr = reader.GetStrCompat("SystemAudio", "enabled", "Audio", "enabled", "");
     bool systemAudioExplicitlySet = !systemAudioEnabledStr.empty();
@@ -13,6 +23,7 @@ void LoadAudio(ConfigReader& reader, AppConfig& config) {
         reader.GetStrCompat("SystemAudio", "sample_rate", "Audio", "sample_rate", "default"), "SystemAudio");
     sysAudio.bitDepth = reader.GetStrCompat("SystemAudio", "bit_depth", "Audio", "bit_depth", "default");
     sysAudio.downmix = reader.GetBoolCompat("SystemAudio", "downmix", "Audio", "downmix", false);
+    ReadGain("SystemAudio", "Audio", sysAudio);
     sysAudio.captureLatencyMs = reader.GetFloatCompat("SystemAudio", "capture_latency_ms", "Audio", "capture_latency_ms",
                                                config.audioCaptureLatencyMs);
     sysAudio.sourceType = AudioConfig::SystemAudio;
@@ -50,6 +61,7 @@ void LoadAudio(ConfigReader& reader, AppConfig& config) {
             reader.GetStrCompat(section, "sample_rate", legacySection, "sample_rate", sysAudio.sampleRate.c_str()), section);
         cfg.bitDepth = reader.GetStrCompat(section, "bit_depth", legacySection, "bit_depth", sysAudio.bitDepth.c_str());
         cfg.downmix = reader.GetBoolCompat(section, "downmix", legacySection, "downmix", sysAudio.downmix);
+        ReadGain(section, legacySection, cfg);
         cfg.captureLatencyMs =
             reader.GetFloatCompat(section, "capture_latency_ms", legacySection, "capture_latency_ms", sysAudio.captureLatencyMs);
         cfg.sourceType = AudioConfig::SystemAudio;
@@ -67,6 +79,7 @@ void LoadAudio(ConfigReader& reader, AppConfig& config) {
         NormalizeSampleRate(reader.GetStr("Microphone", "sample_rate", sysAudio.sampleRate.c_str()), "Microphone");
     micAudio.bitDepth = reader.GetStr("Microphone", "bit_depth", sysAudio.bitDepth.c_str());
     micAudio.downmix = reader.GetBool("Microphone", "downmix", sysAudio.downmix);
+    ReadGain("Microphone", nullptr, micAudio);
     micAudio.captureLatencyMs = reader.GetFloat("Microphone", "capture_latency_ms", config.micCaptureLatencyMs);
     micAudio.sourceType = AudioConfig::Microphone;
     if (micAudio.enabled)
@@ -88,6 +101,7 @@ void LoadAudio(ConfigReader& reader, AppConfig& config) {
         cfg.sampleRate = NormalizeSampleRate(reader.GetStr(section, "sample_rate", micAudio.sampleRate.c_str()), section);
         cfg.bitDepth = reader.GetStr(section, "bit_depth", micAudio.bitDepth.c_str());
         cfg.downmix = reader.GetBool(section, "downmix", micAudio.downmix);
+        ReadGain(section, nullptr, cfg);
         cfg.captureLatencyMs = reader.GetFloat(section, "capture_latency_ms", config.micCaptureLatencyMs);
         cfg.sourceType = AudioConfig::Microphone;
         if (cfg.enabled)
@@ -153,6 +167,8 @@ void LoadAudio(ConfigReader& reader, AppConfig& config) {
             reader.GetLiteralStr(profileSection, "audio_sample_rate", sysAudio.sampleRate.c_str()), profileSection);
         appAudio.bitDepth = reader.GetLiteralStr(profileSection, "audio_bit_depth", sysAudio.bitDepth.c_str());
         appAudio.downmix = reader.GetLiteralBool(profileSection, "audio_downmix", sysAudio.downmix);
+        appAudio.volume = std::max(0, std::min(200, reader.GetLiteralInt(profileSection, "audio_volume", 100)));
+        appAudio.muted = reader.GetLiteralBool(profileSection, "audio_muted", false);
         appAudio.captureLatencyMs =
             reader.GetLiteralFloat(profileSection, "audio_capture_latency_ms", config.audioCaptureLatencyMs);
         appAudio.sourceType = AudioConfig::AppAudio;
@@ -198,6 +214,7 @@ void LoadAudio(ConfigReader& reader, AppConfig& config) {
         appAudio.sampleRate = NormalizeSampleRate(reader.GetStr(section, "sample_rate", sysAudio.sampleRate.c_str()), section);
         appAudio.bitDepth = reader.GetStr(section, "bit_depth", sysAudio.bitDepth.c_str());
         appAudio.downmix = reader.GetBool(section, "downmix", sysAudio.downmix);
+        ReadGain(section, nullptr, appAudio);
         appAudio.captureLatencyMs = reader.GetFloat(section, "capture_latency_ms", config.audioCaptureLatencyMs);
         appAudio.sourceType = AudioConfig::AppAudio;
 

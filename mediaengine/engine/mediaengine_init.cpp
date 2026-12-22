@@ -144,6 +144,9 @@ bool MediaEngine::Init(const AppConfig* config) {
 
                     AudioSource source;
                     source.config = resolvedAudioConfig;
+                    source.gain = resolvedAudioConfig.muted
+                                      ? 0.0f
+                                      : static_cast<float>(resolvedAudioConfig.volume) / 100.0f;
                     source.track = track;
                     source.configuredSourceIndex = i;
                     source.sourceType = audioConfig.sourceType;
@@ -177,6 +180,9 @@ bool MediaEngine::Init(const AppConfig* config) {
                     AudioSource source;
                     source.config = audioConfig;
                     source.config = resolvedAudioConfig;
+                    source.gain = resolvedAudioConfig.muted
+                                      ? 0.0f
+                                      : static_cast<float>(resolvedAudioConfig.volume) / 100.0f;
                     source.track = track;
                     source.configuredSourceIndex = i;
                     source.sourceType = audioConfig.sourceType;

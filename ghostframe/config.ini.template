@@ -343,6 +343,11 @@ downmix=false
 ; to use a specific output instead.
 enabled=true
 device=
+; Software gain for the recorded audio: 0-200, 100 = unchanged. Above 100 the
+; track limiter prevents clipping. This does not change what you hear.
+volume=100
+; true silences this source without disabling it.
+muted=false
 ; Track IDs are 1-255. A list sends this source to more than one track. Sources
 ; with the same ID are mixed together.
 track=1
@@ -362,6 +367,11 @@ track=1
 ; Disabled by default so a new installation never records a microphone by surprise.
 enabled=false
 device=
+; Software gain for the recorded audio: 0-200, 100 = unchanged. Above 100 the
+; track limiter prevents clipping.
+volume=100
+; true silences this source without disabling it.
+muted=false
 track=2
 ; Usually omit this. See [AudioSync] before changing it.
 ;capture_latency_ms=0
