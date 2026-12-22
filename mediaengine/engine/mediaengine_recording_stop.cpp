@@ -659,6 +659,10 @@ MediaEngine::~MediaEngine() {
         } catch (...) {
             DLL_Log("[MediaEngine] Suppressed exception during destruction");
         }
+        if (webcam) {
+            webcam->Stop();
+            webcam.reset();
+        }
 
 }
 

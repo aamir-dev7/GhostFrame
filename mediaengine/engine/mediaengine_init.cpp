@@ -38,8 +38,26 @@ void MediaEngine::SyncAudioToFirstVideoFrame(int64_t startQpcMs,  int64_t startQ
 
 }
 
-bool MediaEngine::Init(const AppConfig* config) {
+void MediaEngine::StartWebcamFromConfig() {
+    if (webcam) {
+        webcam->Stop();
+        webcam.reset();
+    }
+    if (!config.webcamEnabled)
+        return;
+    webcam = std::make_unique<WebcamCapture>();
+    // The shared device has D3D11 multithread protection enabled, which the
+    // Media Foundation callback thread needs while it copies on the same
+    // immediate context the encoder uses.
+    ID3D11Device* device = instance.GetSharedDevice();
+    if (webcam->Start(device, config.webcamDevice)) {
+        DLL_Log("[Webcam] Capture ready from '%s'", webcam->DeviceName().c_str());
+    } else {
+        DLL_Log("[Webcam] Could not start camera capture: %s", webcam->LastError().c_str());
+    }
+}
 
+bool MediaEngine::Init(const AppConfig* config) {
         std::lock_guard<std::recursive_mutex> lock(muxMutex);
         DLL_Log("MediaEngine::Init starting");
 
@@ -75,6 +93,7 @@ bool MediaEngine::Init(const AppConfig* config) {
             } else {
                 videoEnc->PublishEncoderSelectionState();
             }
+            StartWebcamFromConfig();
             DLL_Log("MediaEngine::Init VideoEncoder initialized OK");
         }
 

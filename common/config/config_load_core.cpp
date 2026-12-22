@@ -49,6 +49,8 @@ void LoadCoreSettings(ConfigReader& reader, AppConfig& config, const std::string
         config.captureTargetProcess = Trim(reader.GetStr("Capture", "target_process", ""));
         config.captureWindowTargetProcess = Trim(reader.GetStr("Capture", "window_target_process", ""));
     }
+    config.webcamEnabled = reader.GetBool("Camera", "enabled", false);
+    config.webcamDevice = Trim(reader.GetStr("Camera", "device", ""));
     {
         const std::string monitorValue = reader.GetStr("Capture", "monitor", "auto");
         ce::monitor_selection::Selector monitorSelector;

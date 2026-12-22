@@ -89,6 +89,7 @@ class MediaEngine;
 #include "mediaengine/audio/audio_time_utils.h"
 
 #include "mediaengine/video/video_encoder.h"
+#include "mediaengine/video/webcam_capture.h"
 
 #include "mediaengine_instance.h"
 
@@ -265,6 +266,7 @@ public:
 
     MediaEngineInstance& instance;
     std::unique_ptr<VideoEncoder> videoEnc;
+    std::unique_ptr<WebcamCapture> webcam;
     std::vector<AudioSource> audioSources;
     ce::RecordingMemory& sharedMemLayout;
 
@@ -414,6 +416,7 @@ public:
     void SetActiveScreenGrab(bool enabled);
     void SetAudioOnly(bool enabled);
     void SetPaused(bool paused, int64_t pausedUs);
+    void StartWebcamFromConfig();
     void InitAudioOnlyMuxer(const AppConfig* config);
     bool CleanupAudioOnlyMuxer();
 

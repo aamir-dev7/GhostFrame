@@ -142,7 +142,11 @@ void MediaEngine::ReloadConfig(const AppConfig* newConfig) {
         }
         deferredConfig.reset();
 
+        const bool webcamChanged = this->config.webcamEnabled != newConfig->webcamEnabled ||
+                                   this->config.webcamDevice != newConfig->webcamDevice;
         this->config = *newConfig;
+        if (webcamChanged)
+            StartWebcamFromConfig();
         trackAudioFormats = ResolveTrackAudioFormats(*newConfig);
         DLL_Log("[AVSyncAuto] engine_reload: resolvedRenderLatencyMs=%.3f confidence=%s reason=%s usedAudioProbe=%d",
                 static_cast<double>(this->config.avSyncResolvedRenderLatencyMs), this->config.avSyncConfidence.c_str(),

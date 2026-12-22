@@ -311,6 +311,9 @@ struct AppConfig {
     // this process's window (WGC window capture), never the full monitor.
     // Game mode uses captureTargetProcess instead; the two never mix.
     std::string captureWindowTargetProcess;
+    // Webcam overlay ([Camera]).
+    bool webcamEnabled = false;
+    std::string webcamDevice;
     std::string captureMonitor = "auto";
     bool blackWhenNoFullscreenFocus = false;
     bool autoFullscreenPrefersDxgiDup = true;
