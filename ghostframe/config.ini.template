@@ -38,6 +38,11 @@ target_processes=
 ; dxgi_dup captures a monitor with DXGI Desktop Duplication.
 capture_method=auto
 
+; HDR capture contract: auto follows the display, sdr always records an 8-bit
+; SDR tonemap (even on an HDR display), hdr forces high-precision HDR capture
+; even when the display probe fails (colors can be wrong on a real SDR output).
+hdr_mode=auto
+
 ; Monitor used by monitor-scope WGC and DXGI Duplication capture.
 ; auto uses the target application's window, then an eligible foreground window,
 ; then the Windows primary monitor. primary always uses the Windows main display.

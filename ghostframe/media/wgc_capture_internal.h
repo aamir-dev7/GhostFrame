@@ -460,6 +460,7 @@ public:
     std::string dupInitFailureReason_;
     bool useHighPrecisionCapture_ = false;
     bool requireHighPrecisionCapture_ = false;
+    int hdrMode_ = 0;  // 0 auto, 1 sdr (force tonemap), 2 hdr (force high precision)
     bool allowDuplicationFallback_ = true;
     std::atomic<bool> captureIsHDR_{false};
     bool borderlessCapture_ = false;

@@ -317,6 +317,9 @@ struct AppConfig {
     int webcamSizePercent = 25;
     int webcamCorner = 0;  // 0 bottom-right, 1 bottom-left, 2 top-right, 3 top-left
     bool webcamMirror = true;
+    // HDR capture contract: auto follows the output, sdr forces the SDR
+    // tonemap, hdr forces high precision even when detection fails.
+    std::string hdrMode = "auto";
     std::string captureMonitor = "auto";
     bool blackWhenNoFullscreenFocus = false;
     bool autoFullscreenPrefersDxgiDup = true;

@@ -388,6 +388,7 @@ void MediaProcessSession::applyWgcOptions(WGCCapture* capture) {
     capture->SetSameDeviceCapture(config.wgcSameDeviceCapture);
     capture->SetAllowLossyBgra8Pool(config.wgcAllowLossyBgra8Pool);
     capture->SetVideoMemoryReservationMode(config.wgcVideoMemoryReservation);
+    capture->SetHdrMode(config.hdrMode);
 }
 
 static void PublishLatchedSourceLossBeforeFinalization() {

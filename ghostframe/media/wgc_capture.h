@@ -219,6 +219,9 @@ public:
     void SetSmoothnessBufferBudget(bool enabled, uint32_t outputFps, uint32_t maxMs, uint32_t vramBudgetMb,
                                    uint32_t syncDelayFrames = 0);
     void SetVideoMemoryReservationMode(const std::string& mode);
+    // auto (default), sdr (force 8-bit SDR tonemap) or hdr (force high
+    // precision even when the output probe cannot confirm HDR).
+    void SetHdrMode(const std::string& mode);
     void SetRetainedYuvEnabled(bool enabled);
     void SetRetainedPackedP010Enabled(bool enabled);
     void SetReportsGpuMemory(bool enabled);

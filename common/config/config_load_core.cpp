@@ -62,6 +62,14 @@ void LoadCoreSettings(ConfigReader& reader, AppConfig& config, const std::string
         config.webcamMirror = reader.GetBool("Camera", "mirror", true);
     }
     {
+        std::string hdrMode = Lowercase(Trim(reader.GetStr("Capture", "hdr_mode", "auto")));
+        if (hdrMode != "auto" && hdrMode != "sdr" && hdrMode != "hdr") {
+            LogInvalidConfigBoundary("Capture", "hdr_mode", hdrMode, "auto");
+            hdrMode = "auto";
+        }
+        config.hdrMode = hdrMode;
+    }
+    {
         const std::string monitorValue = reader.GetStr("Capture", "monitor", "auto");
         ce::monitor_selection::Selector monitorSelector;
         if (!ce::monitor_selection::TryParseSelector(monitorValue, monitorSelector)) {

@@ -102,14 +102,20 @@ void WGCCapture::Impl::UpdateCaptureFormatSelection() {
         capturePixelFormat_ = winrt::DirectXPixelFormat::B8G8R8A8UIntNormalized;
         captureDxgiFormat_ = DXGI_FORMAT_B8G8R8A8_UNORM;
 
+        const int hdrMode = hdrMode_;
         DXGI_OUTPUT_DESC1 desc1 = {};
         const HMONITOR monitor = ResolveTargetMonitor();
         if (!QueryOutputDesc1ForMonitor(monitor, desc1)) {
-            if (requireHighPrecisionCapture_) {
+            if (hdrMode == 2 || requireHighPrecisionCapture_) {
                 useHighPrecisionCapture_ = true;
-                capturePixelFormat_ = winrt::DirectXPixelFormat::R10G10B10A2UIntNormalized;
-                captureDxgiFormat_ = DXGI_FORMAT_R10G10B10A2_UNORM;
-                LogWarn("[WGC] Output probe unavailable; explicit 10-bit request requires high-precision capture");
+                captureIsHDR_ = hdrMode == 2;
+                capturePixelFormat_ = hdrMode == 2 ? winrt::DirectXPixelFormat::R16G16B16A16Float
+                                                  : winrt::DirectXPixelFormat::R10G10B10A2UIntNormalized;
+                captureDxgiFormat_ = hdrMode == 2 ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R10G10B10A2_UNORM;
+                if (hdrMode == 2)
+                    LogWarn("[WGC] HDR mode forced by configuration but the output probe failed; colors may be wrong");
+                else
+                    LogWarn("[WGC] Output probe unavailable; explicit 10-bit request requires high-precision capture");
             } else {
                 LogInfo("[WGC] Output probe unavailable, using BGRA8 capture");
             }
@@ -119,10 +125,26 @@ void WGCCapture::Impl::UpdateCaptureFormatSelection() {
         outputBitsPerColor_ = desc1.BitsPerColor;
         outputColorSpace_ = desc1.ColorSpace;
         captureIsHDR_ = IsHdrOutputColorSpace(desc1.ColorSpace);
-        if (captureIsHDR_) {
+        if (hdrMode == 1) {
+            // Force the SDR tonemap contract even on an HDR output (the WGC
+            // frame pool converts to 8-bit SDR), e.g. for editors that cannot
+            // read PQ metadata.
+            captureIsHDR_ = false;
+            useHighPrecisionCapture_ = false;
+            capturePixelFormat_ = winrt::DirectXPixelFormat::B8G8R8A8UIntNormalized;
+            captureDxgiFormat_ = DXGI_FORMAT_B8G8R8A8_UNORM;
+            LogInfo("[WGC] HDR mode forced to SDR tonemap by configuration (output was %s)",
+                    IsHdrOutputColorSpace(desc1.ColorSpace) ? "HDR" : "SDR");
+        } else if (captureIsHDR_) {
             useHighPrecisionCapture_ = true;
             capturePixelFormat_ = winrt::DirectXPixelFormat::R16G16B16A16Float;
             captureDxgiFormat_ = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        } else if (hdrMode == 2) {
+            captureIsHDR_ = true;
+            useHighPrecisionCapture_ = true;
+            capturePixelFormat_ = winrt::DirectXPixelFormat::R16G16B16A16Float;
+            captureDxgiFormat_ = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            LogWarn("[WGC] HDR mode forced by configuration although the output reports SDR; colors may be wrong");
         } else if (desc1.BitsPerColor > 8 || requireHighPrecisionCapture_) {
             useHighPrecisionCapture_ = true;
             capturePixelFormat_ = winrt::DirectXPixelFormat::R10G10B10A2UIntNormalized;

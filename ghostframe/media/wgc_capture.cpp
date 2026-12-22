@@ -683,6 +683,21 @@ void WGCCapture::SetAllowDuplicationFallback(bool enabled) {
 #endif
 }
 
+void WGCCapture::SetHdrMode(const std::string& mode) {
+#if HAS_WGC
+    if (impl_) {
+        const int hdrMode = _stricmp(mode.c_str(), "sdr") == 0 ? 1 : (_stricmp(mode.c_str(), "hdr") == 0 ? 2 : 0);
+        if (impl_->hdrMode_ != hdrMode) {
+            impl_->hdrMode_ = hdrMode;
+            if (impl_->framePool_ || impl_->dupSource_)
+                impl_->FlagResetNeeded("HDR mode changed");
+        }
+    }
+#else
+    (void)mode;
+#endif
+}
+
 void WGCCapture::SetSmoothnessBufferBudget(bool enabled, uint32_t outputFps, uint32_t maxMs, uint32_t vramBudgetMb,
                                            uint32_t syncDelayFrames) {
 #if HAS_WGC
