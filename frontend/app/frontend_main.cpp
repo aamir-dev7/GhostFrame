@@ -344,7 +344,8 @@ int FrontendMain(HINSTANCE hInstance) {
                 if (updater)
                     updater->CheckNow();
             },
-        });
+        },
+        settingsFile);
     const bool showOverlayOnLaunch =
         !cli.startMinimized && !cli.autoRecordRequested && cli.launchCommand.empty();
     ui->Initialize(showOverlayOnLaunch);

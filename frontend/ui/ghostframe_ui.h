@@ -5,7 +5,9 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "include/ghostframe/ghostframe.hpp"
@@ -36,7 +38,8 @@ public:
         std::function<void()> onCheckUpdate;
     };
 
-    GhostFrameUi(HINSTANCE hInstance, ghostframe::Runtime& runtime, Callbacks callbacks);
+    GhostFrameUi(HINSTANCE hInstance, ghostframe::Runtime& runtime, Callbacks callbacks,
+                 std::wstring settingsPath = {});
     ~GhostFrameUi();
 
     GhostFrameUi(const GhostFrameUi&) = delete;
@@ -63,6 +66,20 @@ private:
         std::string sizeText;
     };
 
+    // One [Profile.*] section of config.ini, as shown by the profile editor.
+    struct ProfileView {
+        std::string section;
+        std::string name;
+        std::string process;
+        std::string windowTitle;
+        std::string videoCapture = "inherit";
+        std::string monitor = "inherit";
+        std::string dllInjection = "auto";
+        bool audioEnabled = false;
+        int audioVolume = 100;
+        bool audioMuted = false;
+    };
+
     bool RegisterWindowClasses();
     bool CreateSideOverlayWindow();
 
@@ -71,6 +88,12 @@ private:
     void HandleWebCommand(const std::string& jsonUtf8);
     void ApplySettingsEdits(const std::vector<std::tuple<std::string, std::string, std::string>>& edits,
                             const char* successToast);
+    // Same commit path, but a nullopt value removes the key (used by the
+    // profile editor to restore "inherit" and to delete a profile).
+    void ApplySettingsChanges(const std::string& section,
+                              const std::vector<std::pair<std::string, std::optional<std::string>>>& edits,
+                              const char* successToast);
+    void RefreshProfileCache();
     std::string BuildStateJson(const char* optionalToast);
 
     static LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -109,6 +132,11 @@ private:
     std::vector<ce_game_info_t> gamesCache_;
     std::vector<ce_game_info_t> processesCache_;
     uint64_t lastProcessScanMs_ = 0;
+
+    // Application profiles parsed from config.ini for the profile editor.
+    std::wstring settingsPath_;
+    std::vector<ProfileView> profilesCache_;
+    uint64_t profilesCacheMs_ = 0;
 
     void RefreshScanCaches();
     // Shell icons (PNG data URIs) for the process picker, keyed by pid + exe so

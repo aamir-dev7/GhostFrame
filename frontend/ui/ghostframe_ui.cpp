@@ -12,10 +12,15 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "common/capture/encoder_capacity_cache.h"
+#include "common/config/config_ini_reader.h"
 #include "common/ipc/shared_defs.h"
 #include "frontend/tray/tray_resources.h"
 #include "frontend/ui/ui_assets.h"
@@ -925,10 +930,47 @@ RECT NormalizedRect(POINT a, POINT b, int maxW, int maxH) {
     return r;
 }
 
+std::string WideToUtf8Text(const std::wstring& text) {
+    return ce::config_text::WideToCodePage(text, CP_UTF8);
 }
 
-GhostFrameUi::GhostFrameUi(HINSTANCE hInstance, ghostframe::Runtime& runtime, Callbacks callbacks)
-    : hInstance_(hInstance), runtime_(runtime), callbacks_(std::move(callbacks)), gpuName_(DetectPrimaryGpuName()) {}
+std::wstring IniValue(const ce::config_text::IniSection& section, const wchar_t* key) {
+    const size_t keyLength = wcslen(key);
+    for (const ce::config_text::IniLine& line : section.lines) {
+        if (!line.hasEquals || line.key.size() != keyLength)
+            continue;
+        if (CompareStringOrdinal(line.key.c_str(), static_cast<int>(line.key.size()), key,
+                                 static_cast<int>(keyLength), TRUE) == CSTR_EQUAL)
+            return line.value;
+    }
+    return {};
+}
+
+bool IniBool(const ce::config_text::IniSection& section, const wchar_t* key, bool fallback) {
+    const std::wstring value = IniValue(section, key);
+    if (value.empty())
+        return fallback;
+    return CompareStringOrdinal(value.c_str(), static_cast<int>(value.size()), L"true", 4, TRUE) == CSTR_EQUAL ||
+           value == L"1";
+}
+
+int IniInt(const ce::config_text::IniSection& section, const wchar_t* key, int fallback) {
+    const std::wstring value = IniValue(section, key);
+    if (value.empty())
+        return fallback;
+    try {
+        return std::stoi(value);
+    } catch (...) {
+        return fallback;
+    }
+}
+
+}
+
+GhostFrameUi::GhostFrameUi(HINSTANCE hInstance, ghostframe::Runtime& runtime, Callbacks callbacks,
+                           std::wstring settingsPath)
+    : hInstance_(hInstance), runtime_(runtime), callbacks_(std::move(callbacks)), gpuName_(DetectPrimaryGpuName()),
+      settingsPath_(std::move(settingsPath)) {}
 
 GhostFrameUi::~GhostFrameUi() {
     Shutdown();
@@ -1396,6 +1438,34 @@ void GhostFrameUi::ApplySettingsEdits(const std::vector<std::tuple<std::string, 
     SyncFromRuntime(successToast);
 }
 
+void GhostFrameUi::ApplySettingsChanges(
+    const std::string& section,
+    const std::vector<std::pair<std::string, std::optional<std::string>>>& edits, const char* successToast) {
+    ghostframe::SettingsEdit edit;
+    if (!runtime_.editSettings(edit)) {
+        SyncFromRuntime("Settings unavailable right now");
+        return;
+    }
+    for (const auto& [key, value] : edits) {
+        const ghostframe::Status setStatus = value ? edit.set(section, key, *value) : edit.set(section, key, std::nullopt);
+        if (!setStatus) {
+            SyncFromRuntime("Failed to prepare setting");
+            return;
+        }
+    }
+    const ghostframe::Status status = edit.commit();
+    if (!status) {
+        std::string err = "Failed to save setting";
+        std::vector<ghostframe::Diagnostic> diags;
+        if (edit.diagnostics(diags) && !diags.empty() && !diags[0].message.empty())
+            err = diags[0].message;
+        SyncFromRuntime(err.c_str());
+        return;
+    }
+    profilesCacheMs_ = 0;  // force a re-read on the next state push
+    SyncFromRuntime(successToast);
+}
+
 void GhostFrameUi::HandleWebCommand(const std::string& jsonUtf8) {
     const std::string cmd = JsonField(jsonUtf8, "cmd");
     if (cmd.empty())
@@ -1413,6 +1483,43 @@ void GhostFrameUi::HandleWebCommand(const std::string& jsonUtf8) {
     if (cmd == "check_update") {
         if (callbacks_.onCheckUpdate)
             callbacks_.onCheckUpdate();
+        return;
+    }
+    if (cmd == "save_profile" || cmd == "delete_profile") {
+        const std::string section = JsonField(jsonUtf8, "section");
+        if (section.empty()) {
+            SyncFromRuntime("Profile section missing");
+            return;
+        }
+        if (cmd == "delete_profile") {
+            ApplySettingsChanges(section,
+                                 {{"process", std::nullopt}, {"window_title", std::nullopt},
+                                  {"window_match", std::nullopt}, {"video_capture", std::nullopt},
+                                  {"dll_injection", std::nullopt}, {"monitor", std::nullopt},
+                                  {"audio_enabled", std::nullopt}, {"audio_volume", std::nullopt},
+                                  {"audio_muted", std::nullopt}},
+                                 "Profile removed");
+            return;
+        }
+        const auto optionalOrRemove = [](const std::string& value, const char* inheritToken) -> std::optional<std::string> {
+            if (value.empty() || value == inheritToken)
+                return std::nullopt;
+            return value;
+        };
+        const std::string capture = JsonField(jsonUtf8, "capture");
+        const std::string injection = JsonField(jsonUtf8, "injection");
+        const std::string monitor = JsonField(jsonUtf8, "monitor");
+        const std::string audio = JsonField(jsonUtf8, "audio");
+        const std::string volume = JsonField(jsonUtf8, "volume");
+        std::vector<std::pair<std::string, std::optional<std::string>>> edits;
+        edits.emplace_back("video_capture", optionalOrRemove(capture, "inherit"));
+        edits.emplace_back("dll_injection", optionalOrRemove(injection, "auto"));
+        edits.emplace_back("monitor", optionalOrRemove(monitor, "inherit"));
+        if (audio == "true" || audio == "false")
+            edits.emplace_back("audio_enabled", audio);
+        if (!volume.empty())
+            edits.emplace_back("audio_volume", volume);
+        ApplySettingsChanges(section, edits, "Profile saved");
         return;
     }
     if (cmd == "test_pc") {
@@ -1833,6 +1940,46 @@ void GhostFrameUi::RefreshScanCaches() {
     (void)runtime_.queryProcesses(processesCache_);
 }
 
+void GhostFrameUi::RefreshProfileCache() {
+    const ULONGLONG nowMs = GetTickCount64();
+    if (profilesCacheMs_ != 0 && nowMs - profilesCacheMs_ < 2000)
+        return;
+    profilesCacheMs_ = nowMs;
+    profilesCache_.clear();
+    if (settingsPath_.empty())
+        return;
+    std::ifstream file(std::filesystem::path(settingsPath_), std::ios::binary);
+    if (!file)
+        return;
+    const std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    if (bytes.empty() || bytes.size() > 16 * 1024 * 1024)
+        return;
+    const ce::config_text::IniDocument document = ce::config_text::ParseUtf8Ini(bytes);
+    constexpr wchar_t kPrefix[] = L"Profile.";
+    const size_t prefixLength = wcslen(kPrefix);
+    for (const ce::config_text::IniSection& section : document.sections) {
+        if (section.name.size() <= prefixLength ||
+            CompareStringOrdinal(section.name.c_str(), static_cast<int>(prefixLength), kPrefix,
+                                 static_cast<int>(prefixLength), TRUE) != CSTR_EQUAL)
+            continue;
+        ProfileView view;
+        view.section = WideToUtf8Text(section.name);
+        view.name = WideToUtf8Text(section.name.substr(prefixLength));
+        view.process = WideToUtf8Text(IniValue(section, L"process"));
+        view.windowTitle = WideToUtf8Text(IniValue(section, L"window_title"));
+        const std::wstring capture = IniValue(section, L"video_capture");
+        view.videoCapture = capture.empty() ? "inherit" : WideToUtf8Text(capture);
+        const std::wstring monitor = IniValue(section, L"monitor");
+        view.monitor = monitor.empty() ? "inherit" : WideToUtf8Text(monitor);
+        const std::wstring injection = IniValue(section, L"dll_injection");
+        view.dllInjection = injection.empty() ? "auto" : WideToUtf8Text(injection);
+        view.audioEnabled = IniBool(section, L"audio_enabled", false);
+        view.audioVolume = std::clamp(IniInt(section, L"audio_volume", 100), 0, 200);
+        view.audioMuted = IniBool(section, L"audio_muted", false);
+        profilesCache_.push_back(std::move(view));
+    }
+}
+
 std::string GhostFrameUi::BuildStateJson(const char* optionalToast) {
     const auto st = runtime_.status();
     const int32_t recState = st.result ? st.value.recording_state : CE_RECORDING_IDLE;
@@ -2066,6 +2213,22 @@ std::string GhostFrameUi::BuildStateJson(const char* optionalToast) {
     j += ",\"windowTargetExe\":\"" + EscapeJson(windowTargetExe) + "\"";
     j += ",\"targetPreview\":\"" + EscapeJson(previewDataUri_) + "\"";
     j += ",\"previewPid\":" + std::to_string(previewPid_);
+
+    RefreshProfileCache();
+    j += ",\"profiles\":[";
+    for (size_t idx = 0; idx < profilesCache_.size(); ++idx) {
+        if (idx)
+            j += ",";
+        const ProfileView& p = profilesCache_[idx];
+        j += "{\"section\":\"" + EscapeJson(p.section) + "\",\"name\":\"" + EscapeJson(p.name) +
+             "\",\"process\":\"" + EscapeJson(p.process) + "\",\"windowTitle\":\"" + EscapeJson(p.windowTitle) +
+             "\",\"capture\":\"" + EscapeJson(p.videoCapture) + "\",\"monitor\":\"" + EscapeJson(p.monitor) +
+             "\",\"injection\":\"" + EscapeJson(p.dllInjection) +
+             "\",\"audioOn\":" + (p.audioEnabled ? "true" : "false") +
+             ",\"audioVolume\":" + std::to_string(p.audioVolume) +
+             ",\"audioMuted\":" + (p.audioMuted ? "true" : "false") + "}";
+    }
+    j += "]";
 
     j += ",\"processes\":[";
     bool firstProc = true;

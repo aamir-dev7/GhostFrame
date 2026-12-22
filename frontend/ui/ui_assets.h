@@ -617,6 +617,18 @@ inline std::wstring GetSideOverlayHtml() {
   }
   .drift-badge.show { display: inline-flex; }
   .drift-badge.bad { color: #ffb3ba; border-color: rgba(255, 38, 56, 0.52); background: rgba(255, 38, 56, 0.12); }
+  .profile-editor {
+    display: none; margin-top: 8px; padding: 10px;
+    border: 1px solid var(--line-hi); border-radius: var(--r-md);
+    background: linear-gradient(180deg, rgba(24, 28, 38, 0.95), rgba(14, 16, 23, 0.98));
+  }
+  .profile-editor.show { display: block; }
+  .pe-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 11.5px; font-weight: 700; color: var(--text-2); }
+  .pe-select {
+    background: rgba(255, 255, 255, 0.05); color: var(--text); border: 1px solid var(--line-hi);
+    border-radius: var(--r-sm); font-family: inherit; font-size: 10.5px; padding: 4px 6px;
+  }
+  .item-actions { display: flex; gap: 6px; flex-shrink: 0; }
   @keyframes pulse { 50% { opacity: 0.35; } }
   .foot-keys {
     min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -812,6 +824,54 @@ inline std::wstring GetSideOverlayHtml() {
       <div class="item-list" id="manualGamesList">
         <div class="empty-note">No manual games added</div>
       </div>
+
+      <div class="sec-hd"><span>Application Profiles</span></div>
+      <div class="item-list" id="profilesList">
+        <div class="empty-note">No profiles configured</div>
+      </div>
+      <div class="profile-editor" id="profileEditor">
+        <div class="pe-head"><span id="peTitle">Profile</span><button class="mini-btn" onclick="closeProfileEditor()">Close</button></div>
+        <div class="s-row">
+          <div class="s-left"><span>Video capture</span></div>
+          <select class="pe-select" id="peCapture">
+            <option value="inherit">Inherit</option>
+            <option value="inject">Inject</option>
+            <option value="wgc">WGC</option>
+            <option value="dxgi_dup">DXGI Duplication</option>
+            <option value="none">None</option>
+          </select>
+        </div>
+        <div class="s-row">
+          <div class="s-left"><span>DLL injection</span></div>
+          <select class="pe-select" id="peInjection">
+            <option value="auto">Auto</option>
+            <option value="always">Always</option>
+            <option value="never">Never</option>
+          </select>
+        </div>
+        <div class="s-row">
+          <div class="s-left"><span>Monitor</span></div>
+          <select class="pe-select" id="peMonitor">
+            <option value="inherit">Inherit</option>
+            <option value="auto">Auto</option>
+            <option value="primary">Primary</option>
+            <option value="window">Window</option>
+            <option value="cursor">Cursor</option>
+          </select>
+        </div>
+        <div class="s-row">
+          <div class="s-left"><span>App audio</span></div>
+          <select class="pe-select" id="peAudio">
+            <option value="false">Off</option>
+            <option value="true">On</option>
+          </select>
+        </div>
+        <div class="s-row">
+          <div class="s-left"><span>App volume</span></div>
+          <input type="range" id="peVolume" min="0" max="200" step="5" value="100" />
+        </div>
+        <button class="mini-btn" onclick="saveProfile()">Save profile</button>
+      </div>
     </div>
 
     <!-- SETTINGS & SHORTCUTS VIEW -->
@@ -921,6 +981,7 @@ let shotHoldTimer = null;
 let shotHoldTick = null;
 let shotHoldTriggered = false;
 let closeAnimTimer = null;
+let lastState = {};
 
 function setHotkeyCaptureLock(active) {
   send({ cmd: 'set_hotkey_capture', active: !!active });
@@ -931,6 +992,89 @@ function checkForUpdate() {
   if (btn) { btn.disabled = true; btn.textContent = 'Checking...'; }
   send({ cmd: 'check_update' });
   setTimeout(() => { if (btn) { btn.disabled = false; btn.textContent = 'Check update'; } }, 5000);
+}
+
+function openProfileEditor(section) {
+  const profiles = Array.isArray(lastState.profiles) ? lastState.profiles : [];
+  const p = profiles.find((x) => x.section === section);
+  if (!p) return;
+  document.getElementById('peTitle').textContent = p.name || p.section;
+  document.getElementById('peCapture').value = p.capture || 'inherit';
+  document.getElementById('peInjection').value = p.injection || 'auto';
+  document.getElementById('peMonitor').value = p.monitor || 'inherit';
+  document.getElementById('peAudio').value = p.audioOn ? 'true' : 'false';
+  document.getElementById('peVolume').value = (typeof p.audioVolume === 'number') ? p.audioVolume : 100;
+  const editor = document.getElementById('profileEditor');
+  editor.dataset.section = section;
+  editor.classList.add('show');
+}
+
+function closeProfileEditor() {
+  const editor = document.getElementById('profileEditor');
+  if (!editor) return;
+  editor.classList.remove('show');
+  editor.dataset.section = '';
+}
+
+function saveProfile() {
+  const editor = document.getElementById('profileEditor');
+  const section = editor ? (editor.dataset.section || '') : '';
+  if (!section) return;
+  send({
+    cmd: 'save_profile', section,
+    capture: document.getElementById('peCapture').value,
+    injection: document.getElementById('peInjection').value,
+    monitor: document.getElementById('peMonitor').value,
+    audio: document.getElementById('peAudio').value,
+    volume: document.getElementById('peVolume').value,
+  });
+  closeProfileEditor();
+}
+
+function renderProfiles(profiles) {
+  const list = document.getElementById('profilesList');
+  if (!list) return;
+  list.replaceChildren();
+  if (profiles.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-note';
+    empty.textContent = 'No profiles configured';
+    list.appendChild(empty);
+    return;
+  }
+  profiles.forEach((p) => {
+    const row = document.createElement('div');
+    row.className = 'item-row';
+    const main = document.createElement('div');
+    main.className = 'item-main';
+    const name = document.createElement('div');
+    name.className = 'item-name';
+    name.textContent = p.name || p.section;
+    const meta = document.createElement('div');
+    meta.className = 'item-meta';
+    meta.textContent = [p.process || p.windowTitle, p.capture, p.injection].filter(Boolean).join(' · ');
+    main.appendChild(name);
+    main.appendChild(meta);
+    row.appendChild(main);
+    const actions = document.createElement('div');
+    actions.className = 'item-actions';
+    const edit = document.createElement('button');
+    edit.className = 'mini-btn';
+    edit.textContent = 'Edit';
+    edit.onclick = () => openProfileEditor(p.section);
+    const remove = document.createElement('button');
+    remove.className = 'mini-btn';
+    remove.textContent = 'Delete';
+    remove.onclick = () => {
+      if (confirm('Remove profile ' + (p.name || p.section) + '?')) {
+        send({ cmd: 'delete_profile', section: p.section });
+      }
+    };
+    actions.appendChild(edit);
+    actions.appendChild(remove);
+    row.appendChild(actions);
+    list.appendChild(row);
+  });
 }
 
 function cancelListeningHotkey() {
@@ -1446,6 +1590,7 @@ function showToast(txt) {
 window.chrome?.webview?.addEventListener('message', (ev) => {
   const s = ev.data;
   if (!s) return;
+  lastState = s;
   if (typeof s.overlayOpen === 'boolean') window.__gfSetOpen(s.overlayOpen);
   if (s.toast) showToast(s.toast);
 
@@ -1461,6 +1606,8 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
     driftEl.className = 'drift-badge';
     driftEl.textContent = '';
   }
+
+  renderProfiles(Array.isArray(s.profiles) ? s.profiles : []);
 
   const recTile = document.getElementById('ovTileRec');
   recTile.className = 'tile ' + (isRec ? 'rec-live' : 'active');
