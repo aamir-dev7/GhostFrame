@@ -21,6 +21,34 @@ ce::capture_policy::WgcSmoothnessSurfaceBudget WGCCapture::Impl::ComputeTextureP
 
 #if HAS_WGC
 
+void WGCCapture::Impl::ClampVramBudgetToAdapter() {
+    if (!d3dDevice_ || smoothnessVramBudgetMb_ == 0)
+        return;
+    IDXGIDevice* dxgiDevice = nullptr;
+    IDXGIAdapter* adapter = nullptr;
+    IDXGIAdapter3* adapter3 = nullptr;
+    HRESULT hr = d3dDevice_->QueryInterface(IID_PPV_ARGS(&dxgiDevice));
+    if (SUCCEEDED(hr) && dxgiDevice)
+        hr = dxgiDevice->GetAdapter(&adapter);
+    if (SUCCEEDED(hr) && adapter)
+        hr = adapter->QueryInterface(IID_PPV_ARGS(&adapter3));
+    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+    if (SUCCEEDED(hr) && adapter3)
+        hr = adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info);
+    if (SUCCEEDED(hr) && info.Budget > 0) {
+        const uint32_t budgetMb = static_cast<uint32_t>(info.Budget / (1024ull * 1024ull));
+        const uint32_t clamped = ce::capture_policy::ClampWgcVramBudgetMb(smoothnessVramBudgetMb_, budgetMb);
+        if (clamped != smoothnessVramBudgetMb_) {
+            LogWarn("[WGC] Smoothness VRAM budget clamped %uMB -> %uMB (adapter local budget %uMB)",
+                    smoothnessVramBudgetMb_, clamped, budgetMb);
+            smoothnessVramBudgetMb_ = clamped;
+        }
+    }
+    SafeRelease(adapter3);
+    SafeRelease(adapter);
+    SafeRelease(dxgiDevice);
+}
+
 void WGCCapture::Impl::UpdateSmoothnessBudget(uint32_t width,  uint32_t height,  DXGI_FORMAT format,  bool logBudget) {
 
         RefreshRetainedRoute(width, height, format);

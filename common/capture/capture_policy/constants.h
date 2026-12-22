@@ -74,6 +74,15 @@ constexpr uint32_t kWgcCfrSmoothnessExcessRepeatClusterFaultTicks = 24;
 constexpr uint32_t kWgcDelayReservoirTargetExtraFrames = 1;
 constexpr uint32_t kWgcSmoothnessBufferDefaultMaxMs = 300;
 constexpr uint32_t kWgcSmoothnessBufferDefaultVramBudgetMb = 3000;
+// Never reserve more than half of what the adapter reports as its local budget:
+// on 4 GB cards and shared-memory iGPUs the fixed 3000 MB default otherwise asks
+// for more than the process can have. A configured value below the cap is kept.
+constexpr uint32_t ClampWgcVramBudgetMb(uint32_t configuredMb, uint32_t adapterBudgetMb) {
+    if (adapterBudgetMb < 128)
+        return configuredMb;
+    const uint32_t cap = adapterBudgetMb / 2;
+    return configuredMb < cap ? configuredMb : cap;
+}
 constexpr uint32_t kWgcSmoothnessBufferPoolSafetyFrames = 4;
 constexpr uint32_t kWgcSmoothnessBufferPoolInFlightFrames = 1;
 constexpr uint32_t kWgcSmoothnessBufferPoolSelectedSlackFrames = 1;

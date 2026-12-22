@@ -313,6 +313,7 @@ bool WGCCapture::Impl::StartCapture(uint32_t& width,  uint32_t& height,  bool ca
         frameWidth_ = width;
         frameHeight_ = height;
         UpdateCaptureFormatSelection();
+        ClampVramBudgetToAdapter();
         UpdateSmoothnessBudget(width, height, captureDxgiFormat_, true);
         const DXGI_FORMAT requestedDxgiFormat = captureDxgiFormat_;
         const bool requestedHighPrecision = useHighPrecisionCapture_;

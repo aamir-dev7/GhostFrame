@@ -561,6 +561,7 @@ public:
     ce::capture_policy::WgcSmoothnessSurfaceBudget ComputeTexturePoolBudget(uint32_t width, uint32_t height,
                                                                             DXGI_FORMAT format) const;
     void UpdateSmoothnessBudget(uint32_t width, uint32_t height, DXGI_FORMAT format, bool logBudget);
+    void ClampVramBudgetToAdapter();
     void ReleaseTexturePool();
     void ReleaseDedicatedCaptureDevice();
     bool EnsureGpuTimingQueries();
