@@ -621,6 +621,8 @@ bool VideoEncoder::EnsureDeviceOnce() {
         D3D_FEATURE_LEVEL featureLevels[] = {
             D3D_FEATURE_LEVEL_11_1,
             D3D_FEATURE_LEVEL_11_0,
+            D3D_FEATURE_LEVEL_10_1,
+            D3D_FEATURE_LEVEL_10_0,
         };
         D3D_FEATURE_LEVEL featureLevel;
         ID3D11Device* baseDevice = nullptr;

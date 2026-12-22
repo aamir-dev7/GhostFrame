@@ -120,7 +120,8 @@ bool EncoderDeviceBridge::Create(ID3D11Device* workDevice, std::string* error) {
         Reset();
         return false;
     }
-    const D3D_FEATURE_LEVEL featureLevels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+    const D3D_FEATURE_LEVEL featureLevels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
+                                               D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
     hr = D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr,
                            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, featureLevels,
                            ARRAYSIZE(featureLevels), D3D11_SDK_VERSION, &encoderDevice_, nullptr, nullptr);

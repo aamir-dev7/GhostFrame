@@ -46,7 +46,11 @@ ID3D11Device* MediaEngineInstance::GetSharedDevice() {
     if (sharedDevice)
         return sharedDevice;
 
-    D3D_FEATURE_LEVEL featureLevels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+    // FL11 first for the full feature set, then DX10-class hardware: the media
+    // path uses SM4 shaders only (the FL11-only retained-YUV patch shader
+    // already degrades gracefully), so an old GPU can still record.
+    D3D_FEATURE_LEVEL featureLevels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
+                                         D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
     D3D_FEATURE_LEVEL featureLevel;
 
     UINT createFlags = D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT;
@@ -77,7 +81,7 @@ ID3D11Device* MediaEngineInstance::GetSharedDevice() {
         ce::media::SelectScreenGrabAdapter(videoConfig.encoder, captureMonitor, &adapterLog, hasAutoEncoder);
     DLL_Log("%s", adapterLog.c_str());
     HRESULT hr = D3D11CreateDevice(adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr,
-                                   createFlags, featureLevels, 2, D3D11_SDK_VERSION, &sharedDevice, &featureLevel,
+                                   createFlags, featureLevels, ARRAYSIZE(featureLevels), D3D11_SDK_VERSION, &sharedDevice, &featureLevel,
                                    &sharedContext);
     if (adapter)
         adapter->Release();
