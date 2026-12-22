@@ -8,8 +8,11 @@ void MediaProcessSession::Loop() {
     HANDLE togglePauseEvent = CreateEventW(nullptr, FALSE, FALSE, L"Local\\GhostFrame_TogglePause");
     int64_t audioOnlyPauseStartQpc = 0;
     while (MediaState().running) {
-        if (togglePauseEvent && MediaState().recording && MediaState().pSharedMem &&
-            WaitForSingleObject(togglePauseEvent, 0) == WAIT_OBJECT_0) {
+        // Always consume the event, even when idle: an auto-reset event left
+        // signaled would otherwise fire at the start of the next recording.
+        const bool pausePressed =
+            togglePauseEvent && WaitForSingleObject(togglePauseEvent, 0) == WAIT_OBJECT_0;
+        if (pausePressed && MediaState().recording && MediaState().pSharedMem) {
             if (auto publication = MediaState().pSharedMem.Publish(); publication) {
                 const uint32_t next =
                     publication->runtimeState.recordingPaused.load(std::memory_order_acquire) ? 0u : 1u;
@@ -38,8 +41,9 @@ void MediaProcessSession::Loop() {
                 LogInfo("[Media] TogglePause -> %s", next ? "PAUSED" : "RESUMED");
             }
         }
-        if (saveReplayEvent && MediaState().recording && MediaState().engine &&
-            WaitForSingleObject(saveReplayEvent, 0) == WAIT_OBJECT_0 &&
+        const bool replayPressed =
+            saveReplayEvent && WaitForSingleObject(saveReplayEvent, 0) == WAIT_OBJECT_0;
+        if (replayPressed && MediaState().recording && MediaState().engine &&
             ce::mediaengine_api::MediaEngine_SaveReplay) {
             const std::filesystem::path dir = ce::capture_output::ResolveCaptureDirectory(
                 config.video.outputDir, ce::capture_output::GetPackageDirectory());

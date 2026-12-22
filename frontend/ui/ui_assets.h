@@ -776,7 +776,8 @@ inline std::wstring GetSideOverlayHtml() {
           <div class="s-left"><img src="{{BITRATE}}" /><span>Bitrate</span></div>
           <div class="br-wrap">
             <button class="chip-mini on" id="btnAutoBr" onclick="toggleAutoBr()">Auto</button>
-            <input type="range" id="ovBrRange" min="10" max="250" step="5" value="75"
+            <input type="range" id="ovBrRange" min="10" max="250" step="1" value="75"
+                   onpointerdown="this.dataset.busy='1'" onpointerup="this.dataset.busy='0'"
                    oninput="previewManualBr(this.value)" onchange="commitManualBr(this.value)" />
             <span class="br-val" id="ovBrVal">Smart Auto</span>
           </div>
@@ -885,7 +886,7 @@ inline std::wstring GetSideOverlayHtml() {
           </div>
           <div class="a-vol">
             <span>Vol</span>
-            <input type="range" min="0" max="200" step="5" id="ovSysVol" oninput="onAudioVolumeInput('SystemAudio',this.value)" onchange="commitAudioVolume('SystemAudio',this.value)" />
+            <input type="range" min="0" max="200" step="1" id="ovSysVol" onpointerdown="this.dataset.busy='1'" onpointerup="this.dataset.busy='0'" oninput="onAudioVolumeInput('SystemAudio',this.value)" onchange="commitAudioVolume('SystemAudio',this.value)" />
             <span class="a-vol-val" id="ovSysVolVal">100%</span>
           </div>
         </div>
@@ -896,7 +897,7 @@ inline std::wstring GetSideOverlayHtml() {
           </div>
           <div class="a-vol">
             <span>Vol</span>
-            <input type="range" min="0" max="200" step="5" id="ovMicVol" oninput="onAudioVolumeInput('Microphone',this.value)" onchange="commitAudioVolume('Microphone',this.value)" />
+            <input type="range" min="0" max="200" step="1" id="ovMicVol" onpointerdown="this.dataset.busy='1'" onpointerup="this.dataset.busy='0'" oninput="onAudioVolumeInput('Microphone',this.value)" onchange="commitAudioVolume('Microphone',this.value)" />
             <span class="a-vol-val" id="ovMicVolVal">100%</span>
           </div>
         </div>
@@ -1674,7 +1675,12 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
   const smartBr = parseInt(s.smartBitrateMbps || 0, 10);
   const hasValidSmart = smartBr > 2;
   const br = hasValidSmart ? smartBr : parseInt(s.bitrateMbps || 75, 10);
-  document.getElementById('ovBrRange').value = Math.min(250, Math.max(10, br));
+  const brRange = document.getElementById('ovBrRange');
+  // Never fight the user's drag: a 1 s state tick used to snap the thumb back
+  // to the stored value mid-gesture.
+  if (brRange.dataset.busy !== '1' && document.activeElement !== brRange) {
+    brRange.value = Math.min(250, Math.max(10, br));
+  }
   document.getElementById('ovBrVal').textContent = isAutoBr ? (hasValidSmart ? ('Auto ' + smartBr + 'M') : 'Smart Auto') : (br + ' Mbps');
 
   setDdValue('ddReplaySec', 'lblReplaySec', String(s.replaySeconds || 30),
@@ -1702,6 +1708,7 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
   const syncVolume = (sliderId, valueId, value) => {
     const slider = document.getElementById(sliderId);
     if (!slider || typeof value !== 'number') return;
+    if (slider.dataset.busy === '1' || document.activeElement === slider) return;
     slider.value = value;
     document.getElementById(valueId).textContent = value + '%';
   };
