@@ -80,6 +80,7 @@ void LoadAudio(ConfigReader& reader, AppConfig& config) {
     micAudio.bitDepth = reader.GetStr("Microphone", "bit_depth", sysAudio.bitDepth.c_str());
     micAudio.downmix = reader.GetBool("Microphone", "downmix", sysAudio.downmix);
     ReadGain("Microphone", nullptr, micAudio);
+    micAudio.noiseSuppression = reader.GetBool("Microphone", "noise_suppression", false);
     micAudio.captureLatencyMs = reader.GetFloat("Microphone", "capture_latency_ms", config.micCaptureLatencyMs);
     micAudio.sourceType = AudioConfig::Microphone;
     if (micAudio.enabled)
@@ -102,6 +103,7 @@ void LoadAudio(ConfigReader& reader, AppConfig& config) {
         cfg.bitDepth = reader.GetStr(section, "bit_depth", micAudio.bitDepth.c_str());
         cfg.downmix = reader.GetBool(section, "downmix", micAudio.downmix);
         ReadGain(section, nullptr, cfg);
+        cfg.noiseSuppression = reader.GetBool(section, "noise_suppression", micAudio.noiseSuppression);
         cfg.captureLatencyMs = reader.GetFloat(section, "capture_latency_ms", config.micCaptureLatencyMs);
         cfg.sourceType = AudioConfig::Microphone;
         if (cfg.enabled)

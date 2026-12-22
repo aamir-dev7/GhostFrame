@@ -89,6 +89,7 @@ class MediaEngine;
 #include "mediaengine/audio/audio_time_utils.h"
 
 #include "mediaengine/video/video_encoder.h"
+#include "mediaengine/audio/mic_noise_suppressor.h"
 #include "mediaengine/video/webcam_capture.h"
 
 #include "mediaengine_instance.h"
@@ -123,6 +124,8 @@ public:
         float gain = 1.0f;
 
         std::unique_ptr<AudioResampler> syncResampler;
+        // Microphone noise suppression (SpeexDSP), when enabled for this source.
+        std::unique_ptr<MicNoiseSuppressor> noiseSuppressor;
         std::deque<float> postResampleBuffer;
         int64_t syncSamplesOutput = 0;
         int dropFadeSamplesRemaining = 0;

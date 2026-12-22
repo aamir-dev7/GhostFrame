@@ -65,7 +65,7 @@ jobs:
           if (-not (Test-Path build/vcpkg/vcpkg.exe)) {
             .\build\vcpkg\bootstrap-vcpkg.bat -disableMetrics
           }
-          .\build\vcpkg\vcpkg.exe install "ffmpeg[core,avcodec,avformat,swresample,swscale,amf,qsv,nvcodec,dav1d,vpx,network]" webview2-sdk vulkan-headers zlib --triplet x64-windows-static-md --clean-after-build
+          .\build\vcpkg\vcpkg.exe install "ffmpeg[core,avcodec,avformat,swresample,swscale,amf,qsv,nvcodec,dav1d,vpx,network]" webview2-sdk vulkan-headers zlib speexdsp --triplet x64-windows-static-md --clean-after-build
 
       - name: Fetch vendor headers (Streamline + legacy D3D8)
         shell: pwsh

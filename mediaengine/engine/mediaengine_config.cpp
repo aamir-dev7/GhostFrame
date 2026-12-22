@@ -259,6 +259,18 @@ void MediaEngine::ReloadConfig(const AppConfig* newConfig) {
                     }
 
                     InitAudioSourceBuffers(source, audioConfig, i);
+                    if (resolvedAudioConfig.sourceType == AudioConfig::Microphone &&
+                        resolvedAudioConfig.noiseSuppression) {
+                        auto suppressor = std::make_unique<MicNoiseSuppressor>();
+                        const int nsChannels =
+                            resolvedAudioConfig.outputChannels > 0 ? resolvedAudioConfig.outputChannels : 2;
+                        if (suppressor->Configure(nsChannels)) {
+                            source.noiseSuppressor = std::move(suppressor);
+                        } else {
+                            DLL_Log("[MicNS] Noise suppression unavailable for track %d; using the raw microphone",
+                                    track);
+                        }
+                    }
 
                     DLL_Log(
                         "MediaEngine::ReloadConfig Created new encoder for track %d "
@@ -292,6 +304,18 @@ void MediaEngine::ReloadConfig(const AppConfig* newConfig) {
                     }
 
                     InitAudioSourceBuffers(source, audioConfig, i);
+                    if (resolvedAudioConfig.sourceType == AudioConfig::Microphone &&
+                        resolvedAudioConfig.noiseSuppression) {
+                        auto suppressor = std::make_unique<MicNoiseSuppressor>();
+                        const int nsChannels =
+                            resolvedAudioConfig.outputChannels > 0 ? resolvedAudioConfig.outputChannels : 2;
+                        if (suppressor->Configure(nsChannels)) {
+                            source.noiseSuppressor = std::move(suppressor);
+                        } else {
+                            DLL_Log("[MicNS] Noise suppression unavailable for track %d; using the raw microphone",
+                                    track);
+                        }
+                    }
 
                     DLL_Log(
                         "MediaEngine::ReloadConfig Audio source %zu shares encoder "

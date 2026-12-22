@@ -142,6 +142,7 @@ target_link_libraries(ghostframe_media PRIVATE
     ${GF_FFMPEG_LIBS}
     mfreadwrite.lib
     mf.lib
+    speexdsp.lib
     shlwapi.lib psapi.lib d3d11.lib dxgi.lib mmdevapi.lib
     version.lib winmm.lib uuid.lib setupapi.lib cfgmgr32.lib advapi32.lib gdi32.lib
 )

@@ -191,6 +191,18 @@ bool MediaEngine::Init(const AppConfig* config) {
                     }
 
                     InitAudioSourceBuffers(source, audioConfig, i);
+                    if (resolvedAudioConfig.sourceType == AudioConfig::Microphone &&
+                        resolvedAudioConfig.noiseSuppression) {
+                        auto suppressor = std::make_unique<MicNoiseSuppressor>();
+                        const int nsChannels =
+                            resolvedAudioConfig.outputChannels > 0 ? resolvedAudioConfig.outputChannels : 2;
+                        if (suppressor->Configure(nsChannels)) {
+                            source.noiseSuppressor = std::move(suppressor);
+                        } else {
+                            DLL_Log("[MicNS] Noise suppression unavailable for track %d; using the raw microphone",
+                                    track);
+                        }
+                    }
 
                     DLL_Log(
                         "MediaEngine::Init Created new encoder for track %d (source "
@@ -225,6 +237,18 @@ bool MediaEngine::Init(const AppConfig* config) {
                     }
 
                     InitAudioSourceBuffers(source, audioConfig, i);
+                    if (resolvedAudioConfig.sourceType == AudioConfig::Microphone &&
+                        resolvedAudioConfig.noiseSuppression) {
+                        auto suppressor = std::make_unique<MicNoiseSuppressor>();
+                        const int nsChannels =
+                            resolvedAudioConfig.outputChannels > 0 ? resolvedAudioConfig.outputChannels : 2;
+                        if (suppressor->Configure(nsChannels)) {
+                            source.noiseSuppressor = std::move(suppressor);
+                        } else {
+                            DLL_Log("[MicNS] Noise suppression unavailable for track %d; using the raw microphone",
+                                    track);
+                        }
+                    }
 
                     DLL_Log(
                         "MediaEngine::Init Audio source %zu shares encoder for track "

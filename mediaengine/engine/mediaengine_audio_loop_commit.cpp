@@ -386,6 +386,19 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                     }
 
                     if (writeSamples > 0) {
+                        std::vector<float> denoisedFloats;
+                        if (src.noiseSuppressor) {
+                            const size_t produced = src.noiseSuppressor->Process(
+                                writeFloats, writeSamples, targetFmt.channels, denoisedFloats);
+                            if (produced > 0) {
+                                writeFloats = denoisedFloats.data();
+                                writeSamples = produced;
+                            } else {
+                                writeSamples = 0;
+                            }
+                        }
+                    }
+                    if (writeSamples > 0) {
                         src.ingestBoundaryFade.Apply(writeFloats, writeSamples,
                                                      static_cast<size_t>(targetFmt.channels));
                         const size_t writtenFloats =

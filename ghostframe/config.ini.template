@@ -377,6 +377,9 @@ device=
 volume=100
 ; true silences this source without disabling it.
 muted=false
+; Removes steady background noise from the microphone (SpeexDSP). Costs a
+; little CPU; disable it on very weak CPUs.
+noise_suppression=false
 track=2
 ; Usually omit this. See [AudioSync] before changing it.
 ;capture_latency_ms=0

@@ -33,6 +33,8 @@ struct AudioConfig {
     // Software gain applied before the track limiter: 100 = unity, 0 = silent.
     int volume = 100;
     bool muted = false;
+    // Microphone-only: SpeexDSP noise suppression before the mix.
+    bool noiseSuppression = false;
     int outputChannels = 0;
     uint32_t outputChannelMask = 0;
     float captureLatencyMs = 0.0f;
