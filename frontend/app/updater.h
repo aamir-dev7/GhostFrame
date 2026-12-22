@@ -61,9 +61,11 @@ public:
     // Manual tray actions, called on the UI thread.
     void CheckNow();
     void ToggleAuto();
+    void ToggleChannel();
     void InstallReady();
 
     bool AutoEnabled() const;
+    bool BetaChannel() const;
     bool Busy() const;
     bool UpdateReady() const;
     std::string ReadyVersion() const;
@@ -84,6 +86,8 @@ private:
     // Registry persistence (HKCU\Software\GhostFrame\Updater).
     bool ReadAutoEnabled() const;
     void WriteAutoEnabled(bool enabled) const;
+    bool ReadBetaChannel() const;
+    void WriteBetaChannel(bool enabled) const;
     int64_t ReadLastCheck() const;
     void WriteLastCheck(int64_t unixSeconds) const;
 

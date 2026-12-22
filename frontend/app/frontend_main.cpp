@@ -229,6 +229,7 @@ int FrontendMain(HINSTANCE hInstance) {
         ce::frontend::TraySetupState state = setup.State(runtime);
         if (updater) {
             state.autoUpdateChecked = updater->AutoEnabled();
+            state.betaUpdateChecked = updater->BetaChannel();
             state.updateReady = updater->UpdateReady();
             state.updateBusy = updater->Busy();
             if (state.updateReady)
@@ -252,6 +253,9 @@ int FrontendMain(HINSTANCE hInstance) {
                 break;
             case ce::frontend::UpdateCommand::ToggleAuto:
                 updater->ToggleAuto();
+                break;
+            case ce::frontend::UpdateCommand::ToggleChannel:
+                updater->ToggleChannel();
                 break;
         }
     };

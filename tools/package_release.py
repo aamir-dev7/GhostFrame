@@ -202,6 +202,7 @@ def main() -> int:
         "portableSha256": zip_sha.lower(),
         "portableSize": zip_path.stat().st_size,
         "mandatory": False,
+        "channel": os.environ.get("GF_RELEASE_CHANNEL", "stable"),
         "notes": os.environ.get("GF_RELEASE_NOTES", ""),
     }
     latest_path = DIST / "latest.json"

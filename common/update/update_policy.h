@@ -43,6 +43,7 @@ struct ReleaseInfo {
     std::string sha256;     // lower-case hex SHA-256 of the exact setup bytes
     uint64_t size = 0;      // exact setup size in bytes
     bool mandatory = false; // reserved: a security-critical release
+    std::string channel = "stable"; // "stable" or "beta"; older manifests omit it
     std::string notes;
 };
 
@@ -267,6 +268,9 @@ inline bool ParseLatestJson(std::string_view json, bool allowLoopback, ReleaseIn
     if (detail::ParseJsonUnsigned(detail::FindValue(json, "build"), &build))
         parsed.build = build > 0x7fffffff ? 0x7fffffff : static_cast<int>(build);
     detail::ParseJsonBool(detail::FindValue(json, "mandatory"), false, &parsed.mandatory);
+    detail::ParseJsonString(detail::FindValue(json, "channel"), &parsed.channel);
+    if (parsed.channel.empty())
+        parsed.channel = "stable";
     detail::ParseJsonString(detail::FindValue(json, "notes"), &parsed.notes);
     *out = std::move(parsed);
     return true;

@@ -193,6 +193,7 @@ void TrayIcon::ShowContextMenu() {
     constexpr UINT kIdUpdateInstall = 1008;
     constexpr UINT kIdCheckUpdates = 1009;
     constexpr UINT kIdAutoUpdate = 1010;
+    constexpr UINT kIdBetaUpdate = 1011;
 
     const ce::frontend::TraySetupState setup = callbacks.setupState ? callbacks.setupState() : ce::frontend::TraySetupState{};
 
@@ -219,6 +220,8 @@ void TrayIcon::ShowContextMenu() {
                 setup.updateBusy ? L"Checking for updates..." : L"Check for updates");
     AppendMenuW(hMenu, MF_STRING | (setup.autoUpdateChecked ? MF_CHECKED : MF_UNCHECKED), kIdAutoUpdate,
                 L"Check for updates automatically");
+    AppendMenuW(hMenu, MF_STRING | (setup.betaUpdateChecked ? MF_CHECKED : MF_UNCHECKED), kIdBetaUpdate,
+                L"Include beta updates");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hMenu, MF_STRING, kIdClose, L"Close");
 
@@ -261,11 +264,13 @@ void TrayIcon::ShowContextMenu() {
     } else if (cmd == kIdOpenConfig) {
         if (callbacks.onOpenConfig)
             callbacks.onOpenConfig();
-    } else if (cmd == kIdUpdateInstall || cmd == kIdCheckUpdates || cmd == kIdAutoUpdate) {
+    } else if (cmd == kIdUpdateInstall || cmd == kIdCheckUpdates || cmd == kIdAutoUpdate || cmd == kIdBetaUpdate) {
         if (callbacks.onUpdateCommand) {
-            callbacks.onUpdateCommand(cmd == kIdUpdateInstall ? ce::frontend::UpdateCommand::InstallReady
-                                      : cmd == kIdCheckUpdates ? ce::frontend::UpdateCommand::CheckNow
-                                                               : ce::frontend::UpdateCommand::ToggleAuto);
+            callbacks.onUpdateCommand(
+                cmd == kIdUpdateInstall ? ce::frontend::UpdateCommand::InstallReady
+                : cmd == kIdCheckUpdates ? ce::frontend::UpdateCommand::CheckNow
+                : cmd == kIdAutoUpdate  ? ce::frontend::UpdateCommand::ToggleAuto
+                                        : ce::frontend::UpdateCommand::ToggleChannel);
         }
     } else if (cmd == kIdElevationService || cmd == kIdLaunchElevated || cmd == kIdAutostart) {
         if (callbacks.onSetupCommand) {

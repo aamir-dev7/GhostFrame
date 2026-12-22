@@ -369,6 +369,25 @@ void Updater::ToggleAuto() {
         CheckNow();
 }
 
+bool Updater::BetaChannel() const {
+    return ReadBetaChannel();
+}
+
+void Updater::ToggleChannel() {
+    const bool enabled = !ReadBetaChannel();
+    WriteBetaChannel(enabled);
+    {
+        std::lock_guard<std::mutex> lock(readyMutex_);
+        // A downloaded update from the old channel must not be installed after
+        // the user switches channels.
+        ready_ = false;
+        readyRelease_ = {};
+        notifiedVersion_.clear();
+    }
+    Log(CE_LOG_INFO, enabled ? "[Update] Beta updates enabled" : "[Update] Beta updates disabled (stable channel)");
+    CheckNow();
+}
+
 bool Updater::Busy() const {
     return busy_.load(std::memory_order_acquire);
 }
@@ -496,6 +515,11 @@ bool Updater::DoCheck(bool manual) {
         Log(CE_LOG_WARN, "[Update] Release manifest is invalid or untrusted; ignoring it");
         return false;
     }
+    if (!ReadBetaChannel() && !ce::update::EqualsNoCaseAscii(release.channel, "stable")) {
+        Log(CE_LOG_INFO, "[Update] Ignoring " + release.channel + " release " + release.version +
+                              " (beta channel is off)");
+        return false;
+    }
     if (!ce::update::IsNewerRelease(release, CAPTURE_VERSION, BUILD_NUMBER)) {
         Log(CE_LOG_INFO, "[Update] GhostFrame is up to date (" + std::string(CAPTURE_VERSION) + ")");
         return false;
@@ -562,6 +586,25 @@ void Updater::WriteAutoEnabled(bool enabled) const {
         return;
     const DWORD value = enabled ? 1 : 0;
     RegSetValueExW(key, L"Enabled", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
+    RegCloseKey(key);
+}
+
+bool Updater::ReadBetaChannel() const {
+    DWORD value = 0;
+    DWORD size = sizeof(value);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegistryKey, L"BetaChannel", RRF_RT_REG_DWORD, nullptr, &value, &size) !=
+        ERROR_SUCCESS)
+        return false;
+    return value != 0;
+}
+
+void Updater::WriteBetaChannel(bool enabled) const {
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, kRegistryKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) !=
+        ERROR_SUCCESS)
+        return;
+    const DWORD value = enabled ? 1 : 0;
+    RegSetValueExW(key, L"BetaChannel", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
     RegCloseKey(key);
 }
 
