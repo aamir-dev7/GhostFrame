@@ -862,6 +862,7 @@ std::string BrowseForExecutable(HWND owner) {
 struct LiveSharedTelemetry {
     bool paused = false;
     uint32_t smartBitrateMbps = 0;
+    int32_t avDriftMs = 0;
 };
 
 LiveSharedTelemetry ReadLiveSharedTelemetry() {
@@ -889,6 +890,8 @@ LiveSharedTelemetry ReadLiveSharedTelemetry() {
     if (shm && ValidateSharedMemory(shm) && shm->GetVersion() == SHARED_MEMORY_VERSION) {
         out.paused = shm->runtimeState.recordingPaused.load(std::memory_order_acquire) != 0;
         out.smartBitrateMbps = shm->runtimeState.activeSmartBitrateMbps.load(std::memory_order_acquire);
+        const uint32_t leadSamples = shm->runtimeState.wgcAudioLeadExcessSamples.load(std::memory_order_acquire);
+        out.avDriftMs = static_cast<int32_t>(static_cast<uint64_t>(leadSamples) * 1000ull / 48000ull);
     }
     if (shm)
         UnmapViewOfFile(shm);
@@ -1978,6 +1981,7 @@ std::string GhostFrameUi::BuildStateJson(const char* optionalToast) {
     j += ",\"bitrateAuto\":" + std::string(bitrateAuto ? "true" : "false");
     j += ",\"bitrateMbps\":" + std::to_string(brMbps);
     j += ",\"smartBitrateMbps\":" + std::to_string(live.smartBitrateMbps);
+    j += ",\"avDriftMs\":" + std::to_string(live.avDriftMs);
     const auto readVolumePercent = [&](const char* section) {
         int value = 100;
         try {

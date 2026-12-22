@@ -610,6 +610,13 @@ inline std::wstring GetSideOverlayHtml() {
   .ready-pill.rec .ready-dot { background: var(--accent-hi); box-shadow: 0 0 0 3px rgba(255, 38, 56, 0.24), 0 0 10px rgba(255, 38, 56, 0.65); animation: pulse 1.2s ease-in-out infinite; }
   .ready-pill.paused { border-color: rgba(245, 158, 11, 0.55); color: #fde68a; }
   .ready-pill.paused .ready-dot { background: var(--amber); box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2); }
+  .drift-badge {
+    display: none; padding: 4.5px 8px; border-radius: var(--r-sm);
+    font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap;
+    color: #fde68a; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.45);
+  }
+  .drift-badge.show { display: inline-flex; }
+  .drift-badge.bad { color: #ffb3ba; border-color: rgba(255, 38, 56, 0.52); background: rgba(255, 38, 56, 0.12); }
   @keyframes pulse { 50% { opacity: 0.35; } }
   .foot-keys {
     min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -896,6 +903,7 @@ inline std::wstring GetSideOverlayHtml() {
   <div class="foot">
     <div class="foot-left">
       <div class="ready-pill init" id="ovReadyPill" title="Initializing recorder..."><span id="ovStatusLbl">Status :</span><span class="ready-dot"></span><span id="ovStateTxt"></span></div>
+      <span class="drift-badge" id="ovDrift"></span>
       <button class="check-update-btn" id="ovCheckUpdate" onclick="checkForUpdate()" title="Check for a GhostFrame update">Check update</button>
     </div>
     <div class="foot-keys" id="ovFootKeys">F9 Rec &middot; Ctrl+P Pause &middot; Ctrl+0 Shot</div>
@@ -1443,6 +1451,16 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
 
   const isRec = s.recordingState === 2;
   const isPaused = isRec && !!s.paused;
+
+  const driftEl = document.getElementById('ovDrift');
+  const driftMs = Number(s.avDriftMs || 0);
+  if (isRec && Math.abs(driftMs) >= 50) {
+    driftEl.textContent = 'A/V ' + (driftMs > 0 ? '+' : '') + driftMs + 'ms';
+    driftEl.className = 'drift-badge show' + (Math.abs(driftMs) >= 250 ? ' bad' : '');
+  } else {
+    driftEl.className = 'drift-badge';
+    driftEl.textContent = '';
+  }
 
   const recTile = document.getElementById('ovTileRec');
   recTile.className = 'tile ' + (isRec ? 'rec-live' : 'active');
