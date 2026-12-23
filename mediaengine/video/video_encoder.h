@@ -97,6 +97,9 @@ public:
     void SetAdapterLUID(int32_t low, int32_t high);
     // Camera overlay source (owned by MediaEngine) and its placement.
     void SetWebcam(WebcamCapture* capture, int sizePercent, int corner, bool mirror);
+    // Replay standby: packets go to the replay ring only (no file output).
+    // Must be set while the encoder is not active; it resets the output context.
+    void SetReplayOnly(bool enabled);
 
     bool PrewarmStartupAutoEncoder();
     void PublishEncoderSelectionState(bool clearedOnFailure = false);
@@ -142,6 +145,7 @@ public:
     void SetCursorCompositionSuppressed(bool suppressed);
 
 private:
+    int AllocateOutputContext();
     friend struct VideoEncoderTestAccess;
     friend struct VideoEncoderScreenGrabTestAccess;
     MediaEngineInstance& instance;
@@ -279,6 +283,9 @@ private:
     std::atomic<bool> sourceContractChanged{false};
     std::atomic<bool> outputSpoolDegraded{false};
     bool liveOutput = false;
+    // Replay standby: encode into the replay ring only. No output file is
+    // reserved, opened or published; the null muxer keeps the stream layout.
+    bool replayOnly = false;
     bool replayBufferEnabled = false;
     ce::mux::ReplayRingBuffer replayBuffer;
     std::atomic<bool> liveOutputFailed{false};

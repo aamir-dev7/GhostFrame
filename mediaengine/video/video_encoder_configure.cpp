@@ -78,7 +78,7 @@ bool VideoEncoder::Init(const VideoConfig& config, int frameWidth, int frameHeig
     avcodec_free_context(&codecCtx);
 
     DLL_Log("[VideoEncoder] Step 4: Calling avformat_alloc_output_context2");
-    if (AllocateOutputContextForContainer(&fmtCtx, config) < 0) {
+    if (AllocateOutputContext() < 0) {
         DLL_Log("[VideoEncoder] Failed to alloc output context");
         return false;
     }
@@ -114,6 +114,25 @@ void VideoEncoder::SetWebcam(WebcamCapture* capture, int sizePercent, int corner
     webcamSizePercent = sizePercent < 5 ? 5 : (sizePercent > 100 ? 100 : sizePercent);
     webcamCorner = corner;
     webcamMirror = mirror;
+}
+
+void VideoEncoder::SetReplayOnly(bool enabled) {
+    if (replayOnly == enabled)
+        return;
+    if (fileOpened || initDone) {
+        DLL_Log("[VideoEncoder] Replay-only change refused: encoder already active");
+        return;
+    }
+    replayOnly = enabled;
+    if (fmtCtx) {
+        avformat_free_context(fmtCtx);
+        fmtCtx = nullptr;
+    }
+    if (outputReservation) {
+        outputReservation.CleanupOwnedFile();
+        outputReservation = ce::capture_output::ReservedCaptureOutput();
+    }
+    DLL_Log("[VideoEncoder] Replay-only mode %s", enabled ? "enabled" : "disabled");
 }
 
 bool VideoEncoder::AdoptTextureDevice(ID3D11Texture2D* texture) {

@@ -198,6 +198,15 @@ int VideoEncoder::GetAudioStreamIndex(int track) const {
     return -1;
 }
 
+int VideoEncoder::AllocateOutputContext() {
+    if (replayOnly) {
+        // The null muxer accepts every codec, writes nothing, and still gives
+        // us the AVStream objects the replay ring records from.
+        return avformat_alloc_output_context2(&fmtCtx, nullptr, "null", nullptr);
+    }
+    return AllocateOutputContextForContainer(&fmtCtx, savedConfig);
+}
+
 void VideoEncoder::BeginDeferredRecording() {
     if (!codecOpenPermanentlyFailed) {
         codecOpenFailed = false;
@@ -283,7 +292,7 @@ bool VideoEncoder::Start() {
     if (!fmtCtx) {
         DLL_Log("[VideoEncoder] Creating new output format context for container: %s", savedConfig.container.c_str());
 
-        if (AllocateOutputContextForContainer(&fmtCtx, savedConfig) < 0) {
+        if (AllocateOutputContext() < 0) {
             DLL_Log("[VideoEncoder] Failed to allocate new format context");
             return false;
         }
@@ -346,7 +355,7 @@ bool VideoEncoder::Start() {
         }
     }
 
-    if (!outputReservation) {
+    if (!replayOnly && !outputReservation) {
         outputReservation = ReserveOutputStagingFile(savedConfig);
         if (!outputReservation) {
             return false;

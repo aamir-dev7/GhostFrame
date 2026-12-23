@@ -226,7 +226,7 @@ bool VideoEncoder::HandleResolutionChange(int newWidth, int newHeight) {
                 if (fmtCtx) {
                     avformat_free_context(fmtCtx);
                     fmtCtx = nullptr;
-                    AllocateOutputContextForContainer(&fmtCtx, savedConfig);
+                    AllocateOutputContext();
                 }
                 const AVCodec* c = avcodec_find_encoder_by_name(savedConfig.encoder.c_str());
                 if (c)

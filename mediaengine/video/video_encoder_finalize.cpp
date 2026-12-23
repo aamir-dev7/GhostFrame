@@ -632,6 +632,13 @@ uint64_t VideoEncoder::GetWrittenVideoPacketCount() const {
 
 bool VideoEncoder::FinalizeOutputPublication(int trailerResult, int closeResult, int64_t finalDurationUs) {
     outputPublished.store(false, std::memory_order_relaxed);
+    if (replayOnly) {
+        // Standby session: nothing was written to disk, so there is nothing to
+        // publish, recover or report as degraded.
+        DLL_Log("[VideoEncoder] replay-only session finalized (trailer=%d close=%d durationUs=%lld)",
+                trailerResult, closeResult, static_cast<long long>(finalDurationUs));
+        return false;
+    }
     const uint64_t writtenVideoPackets = GetWrittenVideoPacketCount();
 
     const auto disposition = ce::mux::SelectVideoOutputDisposition(
