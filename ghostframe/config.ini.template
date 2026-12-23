@@ -120,6 +120,10 @@ fragmented_mp4=false
 ; Instant Replay keeps a zero-disk-wear in-memory ring buffer so pressing the
 ; save_replay hotkey (Alt+F10) saves the last N seconds instantly.
 enabled=true
+; true keeps a hidden encode session running while not recording, so Alt+F10
+; works at any time like NVIDIA Instant Replay. Costs GPU/CPU continuously:
+; leave it false on low-end PCs.
+standby=false
 duration_seconds=30
 max_memory_mb=512
 

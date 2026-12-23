@@ -121,7 +121,8 @@ void MediaEncoderSession::LoopStartup() {
                 MediaState().lastFrame = QueuedFrame{};
                 MediaState().hasLastFrame = false;
             }
-            SetRecordingVisibleState(true);
+            if (!MediaState().standby.load(std::memory_order_acquire))
+                SetRecordingVisibleState(true);
             LogInfo("[EncoderThread] Recording live (%s, hiddenFrames=%u, bufferedInject=%zu)",
                     useScreenGrab ? "WGC" : "inject", hiddenStartupFrames, bufferedInjectFrames.size());
         }

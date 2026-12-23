@@ -81,6 +81,8 @@ struct WgcRuntimeLogSnapshot {
 struct MediaSessionState {
     std::atomic<bool> running{true};
     std::atomic<bool> recording{false};
+    // A hidden encode session that keeps the instant-replay ring filled.
+    std::atomic<bool> standby{false};
     std::atomic<bool> recordingEverStarted{false};
     std::atomic<bool> recordingUsesVfr{false};
     std::atomic<bool> drainOutstandingCfrTicks{false};

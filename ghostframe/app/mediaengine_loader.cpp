@@ -183,6 +183,7 @@ static bool ResolveMediaEngineExports(HMODULE module, Resolver resolve) {
                        resolve);
     success &= GetFunc(module, "MediaEngine_SaveReplay", &ce::mediaengine_api::MediaEngine_SaveReplay, resolve);
     success &= GetFunc(module, "MediaEngine_SetPaused", &ce::mediaengine_api::MediaEngine_SetPaused, resolve);
+    success &= GetFunc(module, "MediaEngine_SetReplayOnly", &ce::mediaengine_api::MediaEngine_SetReplayOnly, resolve);
 
     if (!success) {
         LogError("[MediaEngine] Incompatible ghostframe_media.dll: required exports are missing");

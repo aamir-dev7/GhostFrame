@@ -136,4 +136,6 @@ MEDIAENGINE_API void MediaEngine_SetCursorCompositionSuppressed(MediaEngineHandl
 
 MEDIAENGINE_API bool MediaEngine_SaveReplay(MediaEngineHandle engine, const char* outputPath);
 MEDIAENGINE_API void MediaEngine_SetPaused(MediaEngineHandle engine, bool paused, int64_t pausedUs);
-}
+// Switches the encoder between normal file output and replay-standby (ring
+// only). Must be called while no recording is active.
+MEDIAENGINE_API void MediaEngine_SetReplayOnly(MediaEngineHandle engine, bool enabled);}

@@ -246,6 +246,7 @@ void LoadVideo(ConfigReader& reader, AppConfig& config) {
     config.video.captureCursor = reader.GetBool("Video", "capture_cursor", true);
 
     config.replay.enabled = reader.GetBool("Replay", "enabled", true);
+    config.replay.standby = reader.GetBool("Replay", "standby", false);
     config.replay.durationSeconds = reader.GetBoundedInt("Replay", "duration_seconds", 30, 10, 300);
     config.replay.maxMemoryMb = reader.GetBoundedInt("Replay", "max_memory_mb", 512, 64, 4096);
 

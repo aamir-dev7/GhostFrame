@@ -106,6 +106,11 @@ void MediaProcessSession::Loop() {
                     channel->SendResponse(ProcessResponse::Ack);
                     break;
                 case ProcessCommand::StartRecording: {
+                    if (MediaState().standby.load(std::memory_order_acquire)) {
+                        LogInfo("[Media] Stopping Instant Replay standby for a real recording");
+                        StopRecording();
+                        prepareCaptureForRecordingStart();
+                    }
                     MediaState().audioOnly = (strcmp(cmdPayload, "audio_only") == 0);
                     if (!ensureMediaEngineReady()) {
                         LogError("[Media] Failed to reinitialize MediaEngine for recording start");
@@ -169,6 +174,24 @@ void MediaProcessSession::Loop() {
                 StopRecording();
             MediaState().running = false;
             break;
+        }
+
+        // Instant Replay standby: keep a hidden encode session running while
+        // nothing is recorded, so Alt+F10 can save the past window at any time.
+        {
+            const bool standbyWanted = config.replay.enabled && config.replay.standby;
+            if (!standbyWanted && MediaState().standby.load(std::memory_order_acquire)) {
+                LogInfo("[Media] Instant Replay standby disabled by configuration");
+                StopRecording();
+            } else if (standbyWanted && !MediaState().recording && !MediaState().standby && mediaEngineReady &&
+                       MediaState().running) {
+                prepareCaptureForRecordingStart();
+                if (StartRecording(config, true)) {
+                    LogInfo("[Media] Instant Replay standby started (hidden encode session)");
+                } else {
+                    LogWarn("[Media] Instant Replay standby could not start");
+                }
+            }
         }
 
         if (MediaState().privacyFailClosedStopRequested.exchange(false, std::memory_order_acq_rel) && MediaState().recording) {

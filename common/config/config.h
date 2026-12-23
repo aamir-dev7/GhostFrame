@@ -402,6 +402,8 @@ struct AppConfig {
         bool enabled = true;
         int durationSeconds = 30;
         int maxMemoryMb = 512;
+        // Keep the replay ring filled while not recording (hidden session).
+        bool standby = false;
     } replay;
 
     std::string screenshotDir;

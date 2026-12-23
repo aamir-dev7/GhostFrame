@@ -397,7 +397,7 @@ static void PublishLatchedSourceLossBeforeFinalization() {
         MediaState().pSharedMem ? &MediaState().pSharedMem->runtimeState.recordingHealthFlags : nullptr);
 }
 
-bool StartRecording(AppConfig& config) {
+bool StartRecording(AppConfig& config, bool replayOnly) {
     if (MediaState().recording)
         return true;
 
@@ -588,6 +588,11 @@ bool StartRecording(AppConfig& config) {
         }
     }
 
+    if (ce::mediaengine_api::MediaEngine_SetReplayOnly && MediaState().engine) {
+        // Replay standby encodes into the ring only: the null muxer still
+        // provides stream metadata, but no file is reserved or published.
+        ce::mediaengine_api::MediaEngine_SetReplayOnly(MediaState().engine, replayOnly);
+    }
     if (!ce::mediaengine_api::MediaEngine_StartRecording ||
         !ce::mediaengine_api::MediaEngine_StartRecording(MediaState().engine)) {
         LogError("[Media] Failed to start MediaEngine recording");
@@ -604,6 +609,7 @@ bool StartRecording(AppConfig& config) {
     }
 
     MediaState().recording = true;
+    MediaState().standby.store(replayOnly, std::memory_order_release);
     MediaState().recordingEverStarted.store(true, std::memory_order_release);
     MediaState().encoderRunning = true;
     MediaState().recordingUsesVfr.store(config.video.useVFR, std::memory_order_release);
@@ -661,6 +667,8 @@ bool StartRecording(AppConfig& config) {
     return true;
 }
 void StopRecording() {
+    const bool wasStandby = MediaState().standby.load(std::memory_order_acquire);
+    MediaState().standby.store(false, std::memory_order_release);
     if (MediaState().pSharedMem) {
         MediaState().pSharedMem->runtimeState.SetRecordingStartIntent(RecordingStartIntent::Idle);
         // Clear the pause latch for both the UI and the next recording. Done
@@ -767,8 +775,14 @@ void StopRecording() {
     }
 
     const bool outputSaved = ce::mediaengine_api::MediaEngine_StopRecording(MediaState().engine, cancelBeforeLive);
-    PublishLatchedSourceLossBeforeFinalization();
-    CompleteRecordingFinalization(cancelBeforeLive, outputSaved);
+    if (wasStandby) {
+        // A standby session has no output file: do not report it as a
+        // finalized/failed recording to the UI.
+        LogInfo("[Media] Instant Replay standby stopped (no output file)");
+    } else {
+        PublishLatchedSourceLossBeforeFinalization();
+        CompleteRecordingFinalization(cancelBeforeLive, outputSaved);
+    }
     if (ce::mediaengine_api::MediaEngine_ReleaseEncoderTextures) {
         ce::mediaengine_api::MediaEngine_ReleaseEncoderTextures(MediaState().engine);
     }

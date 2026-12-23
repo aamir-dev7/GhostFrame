@@ -143,7 +143,7 @@ void WgcCaptureThreadFunc(const AppConfig& config);
 
 void StopRecording();
 
-bool StartRecording(AppConfig& config);
+bool StartRecording(AppConfig& config, bool replayOnly = false);
 
 void StampAvSyncStatus(AppConfig& config, const char* confidence, const char* reason, float resolvedMs, bool usedAudioProbe);
 
@@ -335,7 +335,7 @@ void WgcCaptureThreadFunc(const AppConfig& config);
 
 void EncoderThreadFunc(const AppConfig& config);
 
-bool StartRecording(AppConfig& config);
+bool StartRecording(AppConfig& config, bool replayOnly);
 
 void StopRecording();
 

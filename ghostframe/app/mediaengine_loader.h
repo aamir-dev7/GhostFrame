@@ -72,6 +72,7 @@ typedef int (*MediaEngine_RecoverRecording_t)(const wchar_t* stagingPath, wchar_
                                               int64_t* endUs, const volatile long* cancel);
 typedef bool (*MediaEngine_SaveReplay_t)(MediaEngineHandle engine, const char* outputPath);
 typedef void (*MediaEngine_SetPaused_t)(MediaEngineHandle engine, bool paused, int64_t pausedUs);
+typedef void (*MediaEngine_SetReplayOnly_t)(MediaEngineHandle engine, bool enabled);
 
 typedef bool (*MediaEngine_SubmitFrameWithResultV1_t)(MediaEngineHandle engine, const VideoFrameSubmissionDesc*,
                                                        ce::media::FrameSubmissionResultV1*);
@@ -129,6 +130,7 @@ inline MediaEngine_MeasureRenderEndpointLatency_t MediaEngine_MeasureRenderEndpo
 inline MediaEngine_RecoverRecording_t MediaEngine_RecoverRecording = nullptr;
 inline MediaEngine_SaveReplay_t MediaEngine_SaveReplay = nullptr;
 inline MediaEngine_SetPaused_t MediaEngine_SetPaused = nullptr;
+inline MediaEngine_SetReplayOnly_t MediaEngine_SetReplayOnly = nullptr;
 }
 
 enum class MediaEngineDllSearch {

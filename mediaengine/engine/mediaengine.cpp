@@ -609,4 +609,15 @@ MEDIAENGINE_API void MediaEngine_SetPaused(MediaEngineHandle engine, bool paused
     }
 }
 
+MEDIAENGINE_API void MediaEngine_SetReplayOnly(MediaEngineHandle engine, bool enabled) {
+    MediaEngineLease lease(engine);
+    if (!lease)
+        return;
+    MediaEngineInstance& instance = *lease;
+    std::lock_guard<std::recursive_mutex> apiLock(instance.apiMutex);
+    if (instance.engine && instance.engine->videoEnc) {
+        instance.engine->videoEnc->SetReplayOnly(enabled);
+    }
+}
+
 }
