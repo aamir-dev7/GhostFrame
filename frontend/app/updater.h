@@ -62,10 +62,12 @@ public:
     void CheckNow();
     void ToggleAuto();
     void ToggleChannel();
+    void ToggleAutoInstall();
     void InstallReady();
 
     bool AutoEnabled() const;
     bool BetaChannel() const;
+    bool AutoInstallEnabled() const;
     bool Busy() const;
     bool UpdateReady() const;
     std::string ReadyVersion() const;
@@ -88,6 +90,8 @@ private:
     void WriteAutoEnabled(bool enabled) const;
     bool ReadBetaChannel() const;
     void WriteBetaChannel(bool enabled) const;
+    bool ReadAutoInstall() const;
+    void WriteAutoInstall(bool enabled) const;
     int64_t ReadLastCheck() const;
     void WriteLastCheck(int64_t unixSeconds) const;
 

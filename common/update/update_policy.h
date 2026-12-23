@@ -28,7 +28,9 @@ inline constexpr char kLatestJsonUrl[] =
 
 // Automated (background) checks: first check this long after launch, then at
 // most once per interval. A manual "Check for updates" ignores the interval.
-inline constexpr int64_t kInitialDelaySeconds = 60;
+// Short delay after launch so the tray is up, then retry every 30 s until the
+// network answers. A failed check no longer suppresses retries for 12 h.
+inline constexpr int64_t kInitialDelaySeconds = 10;
 inline constexpr int64_t kCheckIntervalSeconds = 12 * 60 * 60;
 
 // Sanity bounds for a setup payload. The shipped GhostFrameSetup.exe is a few

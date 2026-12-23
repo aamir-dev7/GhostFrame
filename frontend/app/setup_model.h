@@ -22,6 +22,7 @@ enum class UpdateCommand : uint8_t {
     CheckNow,
     ToggleAuto,
     ToggleChannel,
+    ToggleAutoInstall,
 };
 
 struct TraySetupState {
@@ -37,6 +38,7 @@ struct TraySetupState {
     bool updateBusy = false;
     bool autoUpdateChecked = true;
     bool betaUpdateChecked = false;
+    bool autoInstallChecked = true;
     std::wstring updateVersion;
 };
 

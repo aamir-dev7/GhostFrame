@@ -194,6 +194,7 @@ void TrayIcon::ShowContextMenu() {
     constexpr UINT kIdCheckUpdates = 1009;
     constexpr UINT kIdAutoUpdate = 1010;
     constexpr UINT kIdBetaUpdate = 1011;
+    constexpr UINT kIdAutoInstall = 1012;
 
     const ce::frontend::TraySetupState setup = callbacks.setupState ? callbacks.setupState() : ce::frontend::TraySetupState{};
 
@@ -222,6 +223,8 @@ void TrayIcon::ShowContextMenu() {
                 L"Check for updates automatically");
     AppendMenuW(hMenu, MF_STRING | (setup.betaUpdateChecked ? MF_CHECKED : MF_UNCHECKED), kIdBetaUpdate,
                 L"Include beta updates");
+    AppendMenuW(hMenu, MF_STRING | (setup.autoInstallChecked ? MF_CHECKED : MF_UNCHECKED), kIdAutoInstall,
+                L"Install updates automatically and restart");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hMenu, MF_STRING, kIdClose, L"Close");
 
@@ -264,13 +267,15 @@ void TrayIcon::ShowContextMenu() {
     } else if (cmd == kIdOpenConfig) {
         if (callbacks.onOpenConfig)
             callbacks.onOpenConfig();
-    } else if (cmd == kIdUpdateInstall || cmd == kIdCheckUpdates || cmd == kIdAutoUpdate || cmd == kIdBetaUpdate) {
+    } else if (cmd == kIdUpdateInstall || cmd == kIdCheckUpdates || cmd == kIdAutoUpdate || cmd == kIdBetaUpdate ||
+               cmd == kIdAutoInstall) {
         if (callbacks.onUpdateCommand) {
             callbacks.onUpdateCommand(
                 cmd == kIdUpdateInstall ? ce::frontend::UpdateCommand::InstallReady
                 : cmd == kIdCheckUpdates ? ce::frontend::UpdateCommand::CheckNow
                 : cmd == kIdAutoUpdate  ? ce::frontend::UpdateCommand::ToggleAuto
-                                        : ce::frontend::UpdateCommand::ToggleChannel);
+                : cmd == kIdBetaUpdate  ? ce::frontend::UpdateCommand::ToggleChannel
+                                        : ce::frontend::UpdateCommand::ToggleAutoInstall);
         }
     } else if (cmd == kIdElevationService || cmd == kIdLaunchElevated || cmd == kIdAutostart) {
         if (callbacks.onSetupCommand) {

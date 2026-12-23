@@ -338,6 +338,14 @@ void Updater::ThreadMain() {
             manual = manualCheckRequested_;
             manualCheckRequested_ = false;
         }
+        // A verified update is installed as soon as no recording is running.
+        // This is retried every loop iteration, so a recording that started in
+        // between only delays the restart instead of cancelling it.
+        if (AutoInstallEnabled() && UpdateReady() && !(callbacks_.isRecording && callbacks_.isRecording())) {
+            Log(CE_LOG_INFO, "[Update] Installing the downloaded update automatically and restarting");
+            InstallReady();
+            return;
+        }
         if (IsInstalled() && (manual || ReadAutoEnabled()) &&
             ce::update::CheckDue(ReadLastCheck(), UnixSecondsNow(), manual))
             (void)DoCheck(manual);
@@ -359,6 +367,17 @@ void Updater::CheckNow() {
 
 bool Updater::AutoEnabled() const {
     return ReadAutoEnabled();
+}
+
+bool Updater::AutoInstallEnabled() const {
+    return ReadAutoInstall();
+}
+
+void Updater::ToggleAutoInstall() {
+    const bool enabled = !ReadAutoInstall();
+    WriteAutoInstall(enabled);
+    Log(CE_LOG_INFO, enabled ? "[Update] Automatic install and restart enabled"
+                             : "[Update] Automatic install and restart disabled");
 }
 
 void Updater::ToggleAuto() {
@@ -500,7 +519,6 @@ bool Updater::DoCheck(bool manual) {
         ~BusyGuard() { flag.store(false, std::memory_order_release); }
     } guard{busy_};
 
-    WriteLastCheck(UnixSecondsNow());
     const std::string url = ManifestUrl();
     Log(CE_LOG_INFO, "[Update] Checking for updates" + std::string(manual ? " (manual)" : "") + ": " + url);
     std::string json;
@@ -510,6 +528,9 @@ bool Updater::DoCheck(bool manual) {
             "[Update] Could not fetch the release manifest (Windows error " + std::to_string(httpError) + ")");
         return false;
     }
+    // Remember the check only after the network answered: a boot-time failure
+    // must not suppress the next attempt for 12 hours.
+    WriteLastCheck(UnixSecondsNow());
     ce::update::ReleaseInfo release;
     if (!ce::update::ParseLatestJson(json, AllowLoopback(), &release)) {
         Log(CE_LOG_WARN, "[Update] Release manifest is invalid or untrusted; ignoring it");
@@ -547,7 +568,12 @@ bool Updater::DoCheck(bool manual) {
         ready_ = true;
         readyRelease_ = release;
     }
-    NotifyReady(manual);
+    // When the update will install itself, the "restart to update" balloon is
+    // misleading: the app restarts on its own as soon as it is idle.
+    const bool autoInstallNow =
+        AutoInstallEnabled() && !(callbacks_.isRecording && callbacks_.isRecording());
+    if (!autoInstallNow)
+        NotifyReady(manual);
     return true;
 }
 
@@ -605,6 +631,25 @@ void Updater::WriteBetaChannel(bool enabled) const {
         return;
     const DWORD value = enabled ? 1 : 0;
     RegSetValueExW(key, L"BetaChannel", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
+    RegCloseKey(key);
+}
+
+bool Updater::ReadAutoInstall() const {
+    DWORD value = 1;  // install + restart automatically by default
+    DWORD size = sizeof(value);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRegistryKey, L"AutoInstall", RRF_RT_REG_DWORD, nullptr, &value, &size) !=
+        ERROR_SUCCESS)
+        return true;
+    return value != 0;
+}
+
+void Updater::WriteAutoInstall(bool enabled) const {
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, kRegistryKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) !=
+        ERROR_SUCCESS)
+        return;
+    const DWORD value = enabled ? 1 : 0;
+    RegSetValueExW(key, L"AutoInstall", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
     RegCloseKey(key);
 }
 

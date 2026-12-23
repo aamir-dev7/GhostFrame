@@ -230,6 +230,7 @@ int FrontendMain(HINSTANCE hInstance) {
         if (updater) {
             state.autoUpdateChecked = updater->AutoEnabled();
             state.betaUpdateChecked = updater->BetaChannel();
+            state.autoInstallChecked = updater->AutoInstallEnabled();
             state.updateReady = updater->UpdateReady();
             state.updateBusy = updater->Busy();
             if (state.updateReady)
@@ -256,6 +257,9 @@ int FrontendMain(HINSTANCE hInstance) {
                 break;
             case ce::frontend::UpdateCommand::ToggleChannel:
                 updater->ToggleChannel();
+                break;
+            case ce::frontend::UpdateCommand::ToggleAutoInstall:
+                updater->ToggleAutoInstall();
                 break;
         }
     };
