@@ -297,6 +297,11 @@ void PaintWizard(Wizard& wizard, HDC dc, const RECT& client) {
                       wizard.directoryNote,
                       {content.left, fieldTop + S(wizard, 52), content.right, content.bottom},
                       DT_LEFT | DT_TOP | DT_WORDBREAK);
+        if (!wizard.hardwareSummary.empty()) {
+            ui::DrawLabel(dc, ui::g_fonts.caption, ui::kTextSecondary, wizard.hardwareSummary,
+                          {content.left, fieldTop + S(wizard, 104), content.right, content.bottom},
+                          DT_LEFT | DT_TOP | DT_WORDBREAK);
+        }
         break;
     }
     case Page::Options:

@@ -350,13 +350,14 @@ set(INSTALLER_COMMON
     installer/process_control.cpp installer/registration.cpp installer/shortcuts.cpp
     installer/integration.cpp installer/files.cpp installer/engine_uninstall.cpp
     installer/ui_theme.cpp installer/ui_pages.cpp installer/ui_results.cpp installer/ui_wizard.cpp
+    installer/hardware_summary.cpp
 )
 add_executable(GhostFrame_uninstall WIN32
     ${INSTALLER_COMMON}
     installer/setup.rc
 )
 target_compile_definitions(GhostFrame_uninstall PRIVATE CE_UNINSTALLER=1 UNICODE _UNICODE)
-target_link_libraries(GhostFrame_uninstall PRIVATE user32.lib gdi32.lib advapi32.lib shell32.lib ole32.lib uuid.lib userenv.lib)
+target_link_libraries(GhostFrame_uninstall PRIVATE user32.lib gdi32.lib advapi32.lib shell32.lib ole32.lib uuid.lib userenv.lib dxgi.lib)
 
 add_executable(ghostframe_setup_stub WIN32
     ${INSTALLER_COMMON}
@@ -364,7 +365,7 @@ add_executable(ghostframe_setup_stub WIN32
     installer/setup.rc
 )
 target_compile_definitions(ghostframe_setup_stub PRIVATE UNICODE _UNICODE)
-target_link_libraries(ghostframe_setup_stub PRIVATE user32.lib gdi32.lib advapi32.lib shell32.lib ole32.lib uuid.lib userenv.lib)
+target_link_libraries(ghostframe_setup_stub PRIVATE user32.lib gdi32.lib advapi32.lib shell32.lib ole32.lib uuid.lib userenv.lib dxgi.lib)
 
 # The setup stub and the uninstaller run before the VC++ runtime exists on a
 # clean PC (the runtime is only inside their own payload), so they use the
@@ -387,5 +388,6 @@ endif()
 # 9. Policy tests (pure headers: no GPU, runtime or services needed)
 # -----------------------------------------------------------------------------
 enable_testing()
-add_executable(ghostframe_policy_tests tests/policy_tests.cpp)
+add_executable(ghostframe_policy_tests tests/policy_tests.cpp installer/hardware_summary.cpp)
+target_link_libraries(ghostframe_policy_tests PRIVATE dxgi.lib)
 add_test(NAME ghostframe_policy_tests COMMAND ghostframe_policy_tests)

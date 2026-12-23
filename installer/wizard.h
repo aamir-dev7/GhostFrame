@@ -73,6 +73,8 @@ struct Wizard {
     ExistingInstall existing;
     std::wstring directory;
     std::wstring directoryNote;
+    // Detected CPU/GPU/RAM/display/storage, drawn on the location page.
+    std::wstring hardwareSummary;
     bool directoryValid = true;
     uint32_t options = 0;
     // Option defaults follow the folder the user picks; they are recomputed on the

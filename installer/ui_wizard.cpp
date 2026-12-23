@@ -2,6 +2,7 @@
 // the off-screen preview used to check the look without installing anything.
 
 #include "wizard.h"
+#include "hardware_summary.h"
 
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -612,6 +613,9 @@ int RunSetupWizard(HINSTANCE instance, PayloadReader* payload, const CommandLine
                                                                               : defaultDirectory;
     wizard.existing = ReadExistingInstall(wizard.directory);
     wizard.defaultsDirectory = wizard.directory;
+    // Shown on the location page so the user sees what was detected before
+    // anything is installed.
+    wizard.hardwareSummary = DescribeHardwareSummary(wizard.directory);
     wizard.overrideOn = command.optionsOn;
     wizard.overrideOff = command.optionsOff;
     wizard.options = ApplyOverrides(DefaultOptions(wizard.existing.state), command);

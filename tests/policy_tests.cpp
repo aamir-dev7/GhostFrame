@@ -10,6 +10,7 @@
 #include "common/capture/capture_policy/constants.h"
 #include "common/capture/encoder_capacity_policy.h"
 #include "common/update/update_policy.h"
+#include "installer/hardware_summary.h"
 #include "mediaengine/video/webcam_renderer.h"
 
 namespace {
@@ -110,8 +111,7 @@ void TestCapacityCacheRoundTrip() {
     CHECK(bad.empty());
 }
 
-void TestUpdateManifest() {
-    const std::string json =
+void TestUpdateManifest() {    const std::string json =
         R"({"version":"0.1.7","build":8,)"
         R"("setupUrl":"https://github.com/aamir-dev7/GhostFrame/releases/download/v0.1.7/GhostFrameSetup.exe",)"
         R"("setupSha256":"B538C96AC4DB2AE0F6518868FA1CA3B0F99E8E1E82E7B35AA4ED88380EF31465",)"
@@ -133,6 +133,16 @@ void TestUpdateManifest() {
     CHECK(beta.channel == "beta");
 }
 
+void TestHardwareSummary() {
+    const std::wstring summary = ce::setup::DescribeHardwareSummary(L"C:\\");
+    CHECK(!summary.empty());
+    CHECK(summary.find(L"Your PC:") != std::wstring::npos);
+    CHECK(summary.find(L"Recommended:") != std::wstring::npos);
+    char narrow[1024] = {};
+    WideCharToMultiByte(CP_UTF8, 0, summary.c_str(), -1, narrow, sizeof(narrow), nullptr, nullptr);
+    std::printf("hardware summary:\n%s\n", narrow);
+}
+
 }  // namespace
 
 int main() {
@@ -141,6 +151,7 @@ int main() {
     TestCapacityEstimate();
     TestCapacityCacheRoundTrip();
     TestUpdateManifest();
+    TestHardwareSummary();
     if (g_failures == 0) {
         std::printf("All policy tests passed\n");
         return 0;
