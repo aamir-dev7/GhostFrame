@@ -765,6 +765,7 @@ inline std::wstring GetSideOverlayHtml() {
             <button class="c-btn" onclick="toggleDd('ddFps')"><span id="lblFps">Original</span><span class="caret">&#9662;</span></button>
             <div class="c-menu">
               <button class="c-opt" data-val="original" onclick="pickFps('original')">Original</button>
+              <button class="c-opt" data-val="30" onclick="pickFps('30')">30 FPS</button>
               <button class="c-opt" data-val="60" onclick="pickFps('60')">60 FPS</button>
               <button class="c-opt" data-val="120" onclick="pickFps('120')">120 FPS</button>
               <button class="c-opt" data-val="240" onclick="pickFps('240')">240 FPS</button>
@@ -792,6 +793,7 @@ inline std::wstring GetSideOverlayHtml() {
               <button class="c-opt" data-val="2160p" onclick="pickRes('2160p')">2160p (4K)</button>
               <button class="c-opt" data-val="1440p" onclick="pickRes('1440p')">1440p (2K)</button>
               <button class="c-opt" data-val="1080p" onclick="pickRes('1080p')">1080p (FHD)</button>
+              <button class="c-opt" data-val="720p" onclick="pickRes('720p')">720p (HD)</button>
             </div>
           </div>
         </div>
@@ -799,6 +801,11 @@ inline std::wstring GetSideOverlayHtml() {
         <div class="s-row">
           <div class="s-left"><img src="{{SETTINGS}}" /><span>Test my PC</span></div>
           <button class="mini-btn" onclick="send({cmd:'test_pc'})">Run test</button>
+        </div>
+
+        <div class="s-row">
+          <div class="s-left"><img src="{{FPS}}" /><span>Low-end mode</span></div>
+          <button class="mini-btn" onclick="send({cmd:'low_end_mode'})">Apply 720p30</button>
         </div>
       </div>
       <div class="hint-note">Beginners: the defaults already give max quality. These settings are for fine-tuning.</div>
@@ -1664,11 +1671,11 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
   setDdValue('ddQuality', 'lblQuality', (s.qualityPreset || 'original').toLowerCase(),
     { original: 'Original (Max)', high: 'High (Quality)', balanced: 'Balanced', fast: 'Fast (Smooth)' });
   const fpsVal = (s.fps || 'original').toLowerCase();
-  const fpsLabels = { original: 'Original', '60': '60 FPS', '120': '120 FPS', '240': '240 FPS' };
+  const fpsLabels = { original: 'Original', '30': '30 FPS', '60': '60 FPS', '120': '120 FPS', '240': '240 FPS' };
   if (!fpsLabels[fpsVal] && /^\d+$/.test(fpsVal)) fpsLabels[fpsVal] = fpsVal + ' FPS';
   setDdValue('ddFps', 'lblFps', fpsVal, fpsLabels);
   setDdValue('ddRes', 'lblRes', (s.resolution || 'native').toLowerCase(),
-    { native: 'Original', '2160p': '2160p (4K)', '1440p': '1440p (2K)', '1080p': '1080p (FHD)' });
+    { native: 'Original', '2160p': '2160p (4K)', '1440p': '1440p (2K)', '1080p': '1080p (FHD)', '720p': '720p (HD)' });
 
   const isAutoBr = !!s.bitrateAuto;
   document.getElementById('btnAutoBr').classList.toggle('on', isAutoBr);

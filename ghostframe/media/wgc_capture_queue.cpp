@@ -309,9 +309,15 @@ void WGCCapture::Impl::ApplyMinUpdateInterval() {
         }
 
         try {
-            const int64_t interval100ns =
-                producerTargetFps_ > 0 ? std::max<int64_t>(1, 10000000ll / static_cast<int64_t>(producerTargetFps_))
-                                       : 0;
+            // Half the frame interval, not the exact interval: DWM refuses a
+            // refresh that arrives slightly early, so an exact interval makes
+            // e.g. a 30 fps request land at ~26 unique fps on a 60 Hz display.
+            // The cadence gate in the capture callback still enforces the
+            // requested rate; this only removes the compositor throttle
+            // (Win11 24H2+ defaults it to ~16.6 ms).
+            const int64_t interval100ns = producerTargetFps_ > 0
+                                              ? std::max<int64_t>(1, 10000000ll / (2 * static_cast<int64_t>(producerTargetFps_)))
+                                              : 0;
 
             IGraphicsCaptureSession5Abi* session5 = nullptr;
             if (!TryQueryComInterface(session_, IID_IGraphicsCaptureSession5Abi, reinterpret_cast<void**>(&session5)) ||

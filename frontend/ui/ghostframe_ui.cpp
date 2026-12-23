@@ -1522,6 +1522,18 @@ void GhostFrameUi::HandleWebCommand(const std::string& jsonUtf8) {
         ApplySettingsChanges(section, edits, "Profile saved");
         return;
     }
+    if (cmd == "low_end_mode") {
+        // Potato-PC bundle from the 2026 low-end guidance: 720p30, the
+        // cheapest encoder preset and auto bitrate, all in one atomic commit.
+        ApplySettingsEdits({{"VideoScaling", "enabled", "true"},
+                            {"VideoScaling", "output_resolution", "720p"},
+                            {"Video", "fps", "30"},
+                            {"Video", "quality_preset", "fast"},
+                            {"Video", "bitrate", "auto"},
+                            {"Video", "max_bitrate", "auto"}},
+                           "Low-end mode applied: 720p, 30 FPS, fast preset, auto bitrate");
+        return;
+    }
     if (cmd == "test_pc") {
         ce_readiness_info_t info{};
         info.struct_size = sizeof(info);
