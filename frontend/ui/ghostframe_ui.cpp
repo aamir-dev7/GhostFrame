@@ -1613,7 +1613,9 @@ void GhostFrameUi::HandleWebCommand(const std::string& jsonUtf8) {
         const auto st = runtime_.status();
         const bool isLive = st.result && st.value.recording_state == CE_RECORDING_LIVE;
         const bool replayOn = ReadBoolOr(runtime_, "Replay", "enabled", true);
-        if (isLive && replayOn) {
+        // Standby publishes no LIVE state; the config flag is the UI-side signal.
+        const bool standbyOn = ReadBoolOr(runtime_, "Replay", "standby", false);
+        if (replayOn && (isLive || standbyOn)) {
             HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE, L"Local\\GhostFrame_SaveReplay");
             if (ev) {
                 SetEvent(ev);
@@ -1629,12 +1631,8 @@ void GhostFrameUi::HandleWebCommand(const std::string& jsonUtf8) {
         return;
     }
     if (cmd == "save_replay") {
-        const auto st = runtime_.status();
-        const bool isLive = st.result && st.value.recording_state == CE_RECORDING_LIVE;
-        if (!isLive) {
-            SyncFromRuntime("Start Recording with Replay ON to capture highlights");
-            return;
-        }
+        // No LIVE gate: a standby session is internally recording but publishes
+        // no LIVE state. The media loop ignores the event when nothing records.
         if (!ReadBoolOr(runtime_, "Replay", "enabled", true)) {
             SyncFromRuntime("Enable Instant Replay first");
             return;
